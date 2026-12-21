@@ -19,6 +19,7 @@
                 ['Dashboard', 'home', 'seller.dashboard', ['seller.dashboard']],
                 ['Produk', 'cube', 'seller.products.index', ['seller.products.*']],
                 ['Pesanan Masuk', 'truck', 'seller.orders.index', ['seller.orders.*']],
+                ['Pesan', 'chat-bubble-left-right', 'seller.chat', ['seller.chat']],
                 ['Notifikasi', 'bell-alert', 'seller.notifications', ['seller.notifications']],
                 ['Pengaturan Toko', 'cog-6-tooth', 'seller.settings', ['seller.settings']],
             ];
@@ -69,6 +70,10 @@
 
                             @if ($routeName === 'seller.orders.index' && $waitingOrders > 0)
                                 <span class="rounded-full bg-amber-400 px-2 py-0.5 text-xs font-bold text-blue-950">{{ $waitingOrders }}</span>
+                            @endif
+
+                            @if ($routeName === 'seller.chat')
+                                <livewire:pages::chat.seller-badge />
                             @endif
 
                             @if ($routeName === 'seller.notifications')

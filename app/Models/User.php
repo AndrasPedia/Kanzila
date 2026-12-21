@@ -124,7 +124,7 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
      */
     public function conversation(): HasOne
     {
-        return $this->hasOne(Conversation::class);
+        return $this->hasOne(Conversation::class)->whereNull('seller_profile_id');
     }
 
     /**

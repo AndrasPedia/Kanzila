@@ -35,7 +35,7 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
             return null;
         }
 
-        return Conversation::query()->with('user')->find($this->conversationId);
+        return Conversation::query()->with('user')->whereNull('seller_profile_id')->find($this->conversationId);
     }
 
     /**
@@ -48,6 +48,7 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
     {
         return Conversation::query()
             ->with('user')
+            ->whereNull('seller_profile_id')
             ->whereNotNull('last_message_at')
             ->when($this->search !== '', fn ($query) => $query->whereHas('user', fn ($user) => $user
                 ->where('name', 'like', '%'.$this->search.'%')
