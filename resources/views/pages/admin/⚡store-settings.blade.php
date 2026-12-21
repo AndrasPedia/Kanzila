@@ -1,0 +1,292 @@
+<?php
+
+use App\Support\StoreSettings;
+use Flux\Flux;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Livewire\WithFileUploads;
+
+new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Component {
+    use WithFileUploads;
+
+    public string $name = '';
+
+    public ?TemporaryUploadedFile $logo = null;
+
+    public bool $promoEnabled = true;
+
+    public string $promoText = '';
+
+    public string $promoLink = '';
+
+    public string $footerAbout = '';
+
+    public string $footerEmail = '';
+
+    public string $footerPhone = '';
+
+    public string $footerAddress = '';
+
+    public string $footerCopyright = '';
+
+    public function mount(): void
+    {
+        $this->name = StoreSettings::name();
+
+        $this->promoEnabled = StoreSettings::promoEnabled();
+        $this->promoText = StoreSettings::promoText();
+        $this->promoLink = StoreSettings::get('promo_link') ?? '';
+
+        $this->footerAbout = StoreSettings::footerAbout();
+        $this->footerEmail = StoreSettings::get('footer_email') ?? '';
+        $this->footerPhone = StoreSettings::get('footer_phone') ?? '';
+        $this->footerAddress = StoreSettings::get('footer_address') ?? '';
+        $this->footerCopyright = StoreSettings::get('footer_copyright') ?? '';
+    }
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    protected function rules(): array
+    {
+        return [
+            'name' => ['required', 'string', 'min:2', 'max:60'],
+            'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+            'promoEnabled' => ['boolean'],
+            'promoText' => [Rule::requiredIf(fn () => $this->promoEnabled), 'nullable', 'string', 'max:150'],
+            // Hanya http/https, supaya tautan berbahaya seperti javascript: ditolak.
+            'promoLink' => ['nullable', 'url:http,https', 'max:255'],
+            'footerAbout' => ['nullable', 'string', 'max:300'],
+            'footerEmail' => ['nullable', 'email', 'max:100'],
+            'footerPhone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\-\s()]+$/'],
+            'footerAddress' => ['nullable', 'string', 'max:200'],
+            'footerCopyright' => ['nullable', 'string', 'max:150'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function validationAttributes(): array
+    {
+        return [
+            'name' => 'nama toko',
+            'logo' => 'logo',
+            'promoText' => 'teks promo',
+            'promoLink' => 'tautan promo',
+            'footerAbout' => 'deskripsi toko',
+            'footerEmail' => 'email',
+            'footerPhone' => 'telepon',
+            'footerAddress' => 'alamat',
+            'footerCopyright' => 'teks hak cipta',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function messages(): array
+    {
+        return [
+            'footerPhone.regex' => 'Telepon hanya boleh berisi angka, spasi, +, -, dan tanda kurung.',
+            'promoLink.url' => 'Tautan promo harus diawali http:// atau https://.',
+        ];
+    }
+
+    #[Computed]
+    public function logoUrl(): ?string
+    {
+        return StoreSettings::logoUrl();
+    }
+
+    public function updatedLogo(): void
+    {
+        $this->validateOnly('logo');
+    }
+
+    public function save(): void
+    {
+        $this->validate();
+
+        $path = StoreSettings::logoPath();
+
+        if ($this->logo) {
+            $newPath = $this->logo->store('store', 'public');
+
+            if ($newPath === false) {
+                $this->addError('logo', 'Logo gagal disimpan. Coba lagi.');
+
+                return;
+            }
+
+            if ($path) {
+                Storage::disk('public')->delete($path);
+            }
+
+            $path = $newPath;
+        }
+
+        $clean = fn (string $value): ?string => filled(trim($value)) ? trim($value) : null;
+
+        StoreSettings::put([
+            'store_name' => trim($this->name),
+            'store_logo' => $path,
+            'promo_enabled' => $this->promoEnabled ? '1' : '0',
+            'promo_text' => $clean($this->promoText),
+            'promo_link' => $clean($this->promoLink),
+            'footer_about' => $clean($this->footerAbout),
+            'footer_email' => $clean($this->footerEmail),
+            'footer_phone' => $clean($this->footerPhone),
+            'footer_address' => $clean($this->footerAddress),
+            'footer_copyright' => $clean($this->footerCopyright),
+        ]);
+
+        $this->reset('logo');
+
+        Flux::toast(variant: 'success', text: 'Pengaturan toko disimpan.');
+
+        // Muat ulang agar layout (sidebar, judul tab) memakai nama dan logo baru.
+        $this->redirectRoute('admin.store', navigate: true);
+    }
+
+    public function removeLogo(): void
+    {
+        $path = StoreSettings::logoPath();
+
+        if ($path) {
+            Storage::disk('public')->delete($path);
+        }
+
+        StoreSettings::put(['store_logo' => null]);
+
+        $this->reset('logo');
+
+        Flux::toast(variant: 'success', text: 'Logo toko dihapus.');
+
+        $this->redirectRoute('admin.store', navigate: true);
+    }
+}; ?>
+
+<section class="w-full max-w-2xl">
+    <form wire:submit="save" novalidate class="space-y-6">
+        <x-admin.panel title="Identitas toko" description="Nama dan logo tampil di toko, checkout, dashboard, dan judul tab browser.">
+            <div class="mt-5 space-y-6">
+                <flux:input wire:model.live.debounce.300ms="name" label="Nama toko" type="text" maxlength="60" />
+
+                <div>
+                    <flux:label>Logo toko</flux:label>
+
+                    <div class="mt-2 flex items-center gap-4">
+                        <div class="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-blue-100 bg-white dark:border-zinc-700">
+                            @if ($logo && ! $errors->has('logo'))
+                                <img src="{{ $logo->temporaryUrl() }}" alt="Pratinjau logo" class="size-full object-contain">
+                            @elseif ($this->logoUrl)
+                                <img src="{{ $this->logoUrl }}" alt="Logo toko saat ini" class="size-full object-contain">
+                            @else
+                                <flux:icon name="photo" class="size-8 text-blue-300" />
+                            @endif
+                        </div>
+
+                        <div class="space-y-2">
+                            <input
+                                type="file"
+                                wire:model="logo"
+                                accept="image/png,image/jpeg,image/webp"
+                                class="block w-full text-sm text-blue-900/80 file:me-3 file:rounded-full file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-sm file:font-medium file:text-blue-800 hover:file:bg-blue-100 dark:text-zinc-300"
+                            >
+
+                            <p class="text-xs text-blue-900/60 dark:text-zinc-400">JPG, PNG, atau WebP, maksimal 2 MB. Bentuk persegi paling cocok.</p>
+
+                            @if ($this->logoUrl)
+                                <button
+                                    type="button"
+                                    wire:click="removeLogo"
+                                    wire:confirm="Hapus logo toko?"
+                                    class="text-sm font-medium text-red-600 hover:underline"
+                                >
+                                    Hapus logo
+                                </button>
+                            @endif
+                        </div>
+                    </div>
+
+                    <div wire:loading wire:target="logo" class="mt-2 text-sm text-blue-900/60">Mengunggah...</div>
+
+                    <flux:error name="logo" />
+                </div>
+
+                <div class="rounded-xl bg-blue-50 p-4 dark:bg-zinc-800">
+                    <div class="mb-2 text-xs font-medium uppercase tracking-wider text-blue-900/60 dark:text-zinc-400">Pratinjau</div>
+
+                    <div class="flex items-center gap-2">
+                        @if ($logo && ! $errors->has('logo'))
+                            <img src="{{ $logo->temporaryUrl() }}" alt="" class="size-8 rounded-md object-contain">
+                        @elseif ($this->logoUrl)
+                            <img src="{{ $this->logoUrl }}" alt="" class="size-8 rounded-md object-contain">
+                        @endif
+
+                        <span class="text-xl font-bold tracking-tight text-blue-800 dark:text-blue-400">{{ filled($name) ? $name : '...' }}</span>
+                    </div>
+                </div>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Bar promo" description="Bar tipis di bagian paling atas toko.">
+            <div class="mt-5 space-y-5">
+                <flux:checkbox wire:model.live="promoEnabled" label="Tampilkan bar promo" />
+
+                <flux:input wire:model.live.debounce.300ms="promoText" label="Teks promo" type="text" maxlength="150" :disabled="! $promoEnabled" />
+
+                <flux:input
+                    wire:model="promoLink"
+                    label="Tautan (opsional)"
+                    type="url"
+                    placeholder="https://..."
+                    :disabled="! $promoEnabled"
+                />
+
+                <div class="overflow-hidden rounded-xl border border-blue-100 dark:border-zinc-700">
+                    @if ($promoEnabled && filled($promoText))
+                        <div class="bg-blue-950 px-4 py-2 text-center text-xs text-white">{{ $promoText }}</div>
+                    @else
+                        <div class="bg-blue-50 px-4 py-2 text-center text-xs text-blue-900/60 dark:bg-zinc-800">Bar promo tidak ditampilkan</div>
+                    @endif
+                </div>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Footer" description="Teks di bagian bawah toko. Kolom kontak yang kosong tidak ditampilkan.">
+            <div class="mt-5 space-y-5">
+                <flux:textarea wire:model="footerAbout" label="Deskripsi toko" rows="3" />
+
+                <div class="grid gap-5 sm:grid-cols-2">
+                    <flux:input wire:model="footerEmail" label="Email" type="email" placeholder="halo@tokomu.com" />
+                    <flux:input wire:model="footerPhone" label="Telepon" type="text" placeholder="+62 812 3456 7890" />
+                </div>
+
+                <flux:textarea wire:model="footerAddress" label="Alamat" rows="2" />
+
+                <flux:input
+                    wire:model="footerCopyright"
+                    label="Teks hak cipta (opsional)"
+                    type="text"
+                    placeholder="Kosongkan untuk memakai teks bawaan"
+                />
+            </div>
+        </x-admin.panel>
+
+        <button
+            type="submit"
+            wire:loading.attr="disabled"
+            wire:target="save,logo"
+            class="inline-flex items-center rounded-full bg-blue-700 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+        >
+            Simpan
+        </button>
+    </form>
+</section>

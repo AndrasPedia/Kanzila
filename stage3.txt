@@ -1,0 +1,895 @@
+﻿C:\Users\ASUS\proyek\online-shop\app\Actions\Orders\PlaceOrder.php:16: class PlaceOrder
+C:\Users\ASUS\proyek\online-shop\app\Actions\Orders\PlaceOrder.php:93: 'voucher_id' => $voucher?->id,
+C:\Users\ASUS\proyek\online-shop\app\Actions\Orders\UpdateOrderStatus.php:70: if ($order->voucher_id === null) {
+C:\Users\ASUS\proyek\online-shop\app\Actions\Orders\UpdateOrderStatus.php:75: ->whereKey($order->voucher_id)
+C:\Users\ASUS\proyek\online-shop\app\Models\Order.php:15: * @property int|null $voucher_id
+C:\Users\ASUS\proyek\online-shop\app\Models\Order.php:34: 'voucher_id',
+C:\Users\ASUS\proyek\online-shop\app\Services\VoucherService.php:60: if ($voucher->per_user_limit !== null && $this->usedBy($voucher, $user) >= $voucher->per_user_limit) {
+C:\Users\ASUS\proyek\online-shop\app\Services\VoucherService.php:68: public function usedBy(Voucher $voucher, User $user): int
+C:\Users\ASUS\proyek\online-shop\app\Services\VoucherService.php:72: ->where('voucher_id', $voucher->id)
+C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout.blade.php:3: use App\Actions\Orders\PlaceOrder;
+C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout.blade.php:186: public function placeOrder(): void
+C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout.blade.php:192: $order = app(PlaceOrder::class)->handle($user, [
+C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout.blade.php:239: <form wire:submit="placeOrder" novalidate>
+C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout.blade.php:308: wire:target="placeOrder"
+C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout.blade.php:311: <span wire:loading.remove wire:target="placeOrder">Buat Pesanan</span>
+C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout.blade.php:312: <span wire:loading wire:target="placeOrder">Memproses...</span>
+C:\Users\ASUS\proyek\online-shop\tests\Concerns\CreatesOrders.php:5: use App\Actions\Orders\PlaceOrder;
+C:\Users\ASUS\proyek\online-shop\tests\Concerns\CreatesOrders.php:32: public function placeOrderFor(User $user, Product $product, int $quantity = 1): Order
+C:\Users\ASUS\proyek\online-shop\tests\Concerns\CreatesOrders.php:36: return app(PlaceOrder::class)->handle($user, $this->shippingData());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutDesignTest.php:73: ->call('placeOrder')
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:3: use App\Actions\Orders\PlaceOrder;
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:28: $order = app(PlaceOrder::class)->handle($this->user, $this->shippingData());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:42: $order = $this->placeOrderFor($this->user, $product, 2);
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:54: $order = $this->placeOrderFor($this->user, Product::factory()->create());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:71: expect(fn () => app(PlaceOrder::class)->handle($this->user, $this->shippingData()))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:87: app(PlaceOrder::class)->handle($this->user, $this->shippingData());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:89: expect(fn () => app(PlaceOrder::class)->handle($other, $this->shippingData()))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:97: expect(fn () => app(PlaceOrder::class)->handle($this->user, $this->shippingData()))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:109: expect(fn () => app(PlaceOrder::class)->handle($this->user, $this->shippingData()))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:119: $first = $this->placeOrderFor($this->user, $product);
+C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php:120: $second = $this->placeOrderFor($this->user, $product);
+C:\Users\ASUS\proyek\online-shop\tests\Feature\OrderOwnershipTest.php:15: $this->order = $this->placeOrderFor($this->owner, Product::factory()->create());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\OrderOwnershipTest.php:33: $strangerOrder = $this->placeOrderFor($this->stranger, Product::factory()->create());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\OrderStatusTest.php:16: $this->order = $this->placeOrderFor($this->user, $this->product, 3);
+C:\Users\ASUS\proyek\online-shop\tests\Feature\OrderTrackingTest.php:3: use App\Actions\Orders\PlaceOrder;
+C:\Users\ASUS\proyek\online-shop\tests\Feature\OrderTrackingTest.php:43: $order = app(PlaceOrder::class)->handle($user, [
+C:\Users\ASUS\proyek\online-shop\tests\Feature\ProductDiscountTest.php:3: use App\Actions\Orders\PlaceOrder;
+C:\Users\ASUS\proyek\online-shop\tests\Feature\ProductDiscountTest.php:183: $order = app(PlaceOrder::class)->handle($user, discountShipping());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\ProductDiscountTest.php:202: $order = app(PlaceOrder::class)->handle($user, discountShipping());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\ProductReviewsTest.php:3: use App\Actions\Orders\PlaceOrder;
+C:\Users\ASUS\proyek\online-shop\tests\Feature\ProductReviewsTest.php:26: $order = app(PlaceOrder::class)->handle($user, [
+C:\Users\ASUS\proyek\online-shop\tests\Feature\SellerProductTest.php:3: use App\Actions\Orders\PlaceOrder;
+C:\Users\ASUS\proyek\online-shop\tests\Feature\SellerProductTest.php:320: expect(fn () => app(PlaceOrder::class)->handle($user, sellerShippingData()))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\SellerProductTest.php:333: expect(fn () => app(PlaceOrder::class)->handle($buyer, sellerShippingData()))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\UserDashboardTest.php:28: $mine = $this->placeOrderFor($user, $product, 1);
+C:\Users\ASUS\proyek\online-shop\tests\Feature\UserDashboardTest.php:29: $theirs = $this->placeOrderFor($other, $product, 1);
+C:\Users\ASUS\proyek\online-shop\tests\Feature\UserDashboardTest.php:43: $kept = $this->placeOrderFor($user, $product, 2);
+C:\Users\ASUS\proyek\online-shop\tests\Feature\UserDashboardTest.php:44: $cancelled = $this->placeOrderFor($user, $product, 1);
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:3: use App\Actions\Orders\PlaceOrder;
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:152: $order = app(PlaceOrder::class)->handle($user, voucherShippingData(), 'hemat10');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:154: expect($order->voucher_id)->toBe($voucher->id)
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:174: $order = app(PlaceOrder::class)->handle($user, voucherShippingData(), 'HEMAT10');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:184: $order = app(PlaceOrder::class)->handle($user, voucherShippingData());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:186: expect($order->voucher_id)->toBeNull()
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:196: expect(fn () => app(PlaceOrder::class)->handle($user, voucherShippingData(), 'HEMAT10'))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:208: app(PlaceOrder::class)->handle($first, voucherShippingData(), 'HEMAT10');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:213: expect(fn () => app(PlaceOrder::class)->handle($second, voucherShippingData(), 'HEMAT10'))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:223: $first = app(PlaceOrder::class)->handle($user, voucherShippingData(), 'HEMAT10');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:227: expect(fn () => app(PlaceOrder::class)->handle($user, voucherShippingData(), 'HEMAT10'))
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:234: $second = app(PlaceOrder::class)->handle($user, voucherShippingData(), 'HEMAT10');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:245: $order = app(PlaceOrder::class)->handle($user, voucherShippingData());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:255: $order = app(PlaceOrder::class)->handle($user, voucherShippingData(), 'HEMAT10');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:261: expect($order->voucher_id)->toBeNull()
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:284: ->call('placeOrder')
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:335: ->call('placeOrder');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:479: $order = app(PlaceOrder::class)->handle($user, voucherShippingData(), 'HEMAT10');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:493: $order = app(PlaceOrder::class)->handle($user, voucherShippingData(), 'HEMAT10');
+C:\Users\ASUS\proyek\online-shop\tests\Feature\VoucherTest.php:505: $order = app(PlaceOrder::class)->handle($user, voucherShippingData());
+C:\Users\ASUS\proyek\online-shop\tests\Feature\Settings\DeleteAccountTest.php:31: $this->placeOrderFor($user, $product, 1);
+
+===== app\Models\Order.php =====
+<?php
+
+namespace App\Models;
+
+use App\Enums\OrderStatus;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * @property int $id
+ * @property int $user_id
+ * @property int|null $voucher_id
+ * @property string|null $voucher_code
+ * @property string $order_number
+ * @property OrderStatus $status
+ * @property int $total_amount
+ * @property int $discount_amount
+ * @property string $recipient_name
+ * @property string $phone
+ * @property string $shipping_address
+ * @property string $city
+ * @property string $province
+ * @property string $postal_code
+ * @property string|null $notes
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ */
+#[Fillable([
+    'order_number',
+    'status',
+    'voucher_id',
+    'voucher_code',
+    'total_amount',
+    'discount_amount',
+    'recipient_name',
+    'phone',
+    'shipping_address',
+    'city',
+    'province',
+    'postal_code',
+    'notes',
+])]
+class Order extends Model
+{
+    protected function casts(): array
+    {
+        return [
+            'status' => OrderStatus::class,
+            'total_amount' => 'integer',
+            'discount_amount' => 'integer',
+        ];
+    }
+
+    /**
+     * Jumlah barang sebelum potongan voucher; total_amount adalah yang harus dibayar.
+     */
+    public function subtotal(): int
+    {
+        return $this->total_amount + $this->discount_amount;
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    /**
+     * @return BelongsTo<Voucher, $this>
+     */
+    public function voucher(): BelongsTo
+    {
+        return $this->belongsTo(Voucher::class);
+    }
+
+    /**
+     * @return HasMany<OrderItem, $this>
+     */
+    public function items(): HasMany
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+
+    /**
+     * Riwayat perubahan status, terbaru lebih dulu.
+     *
+     * @return HasMany<OrderStatusHistory, $this>
+     */
+    public function statusHistories(): HasMany
+    {
+        return $this->hasMany(OrderStatusHistory::class)->latest('id');
+    }
+}
+
+
+===== app\Models\OrderItem.php =====
+<?php
+
+namespace App\Models;
+
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * @property int $id
+ * @property int $order_id
+ * @property int|null $product_id
+ * @property string $product_name
+ * @property int $price
+ * @property int $quantity
+ * @property Product|null $product
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ */
+#[Fillable(['product_id', 'product_name', 'price', 'quantity'])]
+class OrderItem extends Model
+{
+    protected function casts(): array
+    {
+        return [
+            'price' => 'integer',
+            'quantity' => 'integer',
+        ];
+    }
+
+    /**
+     * @return BelongsTo<Order, $this>
+     */
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(Order::class);
+    }
+
+    /**
+     * @return BelongsTo<Product, $this>
+     */
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class)->withTrashed();
+    }
+
+    public function subtotal(): int
+    {
+        return $this->price * $this->quantity;
+    }
+}
+
+
+===== app\Actions\Orders\UpdateOrderStatus.php =====
+<?php
+
+namespace App\Actions\Orders;
+
+use App\Enums\OrderStatus;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\Voucher;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+class UpdateOrderStatus
+{
+    /**
+     * Ubah status pesanan dan catat riwayatnya. Jika dibatalkan, stok produk dan pemakaian voucher dikembalikan.
+     *
+     * @param  OrderStatus|null  $expectedCurrent  jika diisi, perubahan hanya jalan bila status saat ini sama
+     * @param  string|null  $note  keterangan riwayat; bila kosong dipakai keterangan bawaan status
+     *
+     * @throws InvalidArgumentException jika perpindahan status tidak diizinkan
+     */
+    public function handle(Order $order, OrderStatus $newStatus, ?OrderStatus $expectedCurrent = null, ?string $note = null): Order
+    {
+        return DB::transaction(function () use ($order, $newStatus, $expectedCurrent, $note) {
+            // Kunci baris pesanan agar dua perubahan bersamaan tidak saling menimpa.
+            $order = Order::query()->with('items')->lockForUpdate()->findOrFail($order->id);
+
+            if ($expectedCurrent !== null && $order->status !== $expectedCurrent) {
+                throw new InvalidArgumentException('Status pesanan sudah berubah. Muat ulang halaman.');
+            }
+
+            if (! $order->status->canTransitionTo($newStatus)) {
+                throw new InvalidArgumentException(
+                    "Status tidak dapat diubah dari {$order->status->label()} ke {$newStatus->label()}."
+                );
+            }
+
+            if ($newStatus === OrderStatus::Cancelled) {
+                $this->restoreStock($order);
+                $this->restoreVoucher($order);
+            }
+
+            $order->update(['status' => $newStatus]);
+
+            $order->statusHistories()->create([
+                'status' => $newStatus,
+                'note' => $note ?? $newStatus->historyNote(),
+            ]);
+
+            return $order;
+        });
+    }
+
+    private function restoreStock(Order $order): void
+    {
+        foreach ($order->items as $item) {
+            if ($item->product_id !== null) {
+                Product::withTrashed()
+                    ->whereKey($item->product_id)
+                    ->increment('stock', $item->quantity);
+            }
+        }
+    }
+
+    /**
+     * Kembalikan satu pemakaian kuota voucher (voucher yang sudah dihapus dilewati).
+     */
+    private function restoreVoucher(Order $order): void
+    {
+        if ($order->voucher_id === null) {
+            return;
+        }
+
+        Voucher::query()
+            ->whereKey($order->voucher_id)
+            ->where('used_count', '>', 0)
+            ->decrement('used_count');
+    }
+}
+
+
+===== app\Services\VoucherService.php =====
+<?php
+
+namespace App\Services;
+
+use App\Enums\OrderStatus;
+use App\Exceptions\VoucherException;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\User;
+use App\Models\Voucher;
+use App\Support\Rupiah;
+
+class VoucherService
+{
+    /**
+     * Cari voucher dari kode dan pastikan bisa dipakai untuk subtotal ini.
+     *
+     * @throws VoucherException
+     */
+    public function resolve(string $code, User $user, int $subtotal): Voucher
+    {
+        $voucher = Voucher::query()->where('code', Voucher::normalize($code))->first();
+
+        if ($voucher === null) {
+            throw new VoucherException('Kode voucher tidak ditemukan.');
+        }
+
+        $this->validate($voucher, $user, $subtotal);
+
+        return $voucher;
+    }
+
+    /**
+     * @throws VoucherException
+     */
+    public function validate(Voucher $voucher, User $user, int $subtotal): void
+    {
+        if (! $voucher->is_active) {
+            throw new VoucherException('Voucher ini sudah tidak aktif.');
+        }
+
+        $today = Product::today();
+
+        if ($voucher->starts_on !== null && substr($voucher->starts_on, 0, 10) > $today) {
+            throw new VoucherException('Voucher ini belum berlaku.');
+        }
+
+        if ($voucher->ends_on !== null && substr($voucher->ends_on, 0, 10) < $today) {
+            throw new VoucherException('Voucher ini sudah berakhir.');
+        }
+
+        if ($voucher->quota !== null && $voucher->used_count >= $voucher->quota) {
+            throw new VoucherException('Kuota voucher ini sudah habis.');
+        }
+
+        if ($subtotal < $voucher->min_purchase) {
+            throw new VoucherException('Minimal belanja '.Rupiah::format($voucher->min_purchase).' untuk memakai voucher ini.');
+        }
+
+        if ($voucher->per_user_limit !== null && $this->usedBy($voucher, $user) >= $voucher->per_user_limit) {
+            throw new VoucherException('Kamu sudah memakai voucher ini.');
+        }
+    }
+
+    /**
+     * Berapa kali pelanggan memakai voucher ini (pesanan yang dibatalkan tidak dihitung).
+     */
+    public function usedBy(Voucher $voucher, User $user): int
+    {
+        return Order::query()
+            ->where('user_id', $user->id)
+            ->where('voucher_id', $voucher->id)
+            ->where('status', '!=', OrderStatus::Cancelled->value)
+            ->count();
+    }
+}
+
+
+===== ⚡checkout.blade.php =====
+<?php
+
+use App\Actions\Orders\PlaceOrder;
+use App\Concerns\AddressValidationRules;
+use App\Exceptions\VoucherException;
+use App\Models\Address;
+use App\Models\Voucher;
+use App\Services\CartService;
+use App\Services\VoucherService;
+use Flux\Flux;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
+    use AddressValidationRules;
+
+    public string $selectedAddressId = '';
+    public string $recipient_name = '';
+    public string $phone = '';
+    public string $address = '';
+    public string $city = '';
+    public string $province = '';
+    public string $postal_code = '';
+    public string $notes = '';
+    public bool $saveAddress = false;
+    public string $label = 'Rumah';
+
+    /** Isi kolom kode voucher yang sedang diketik. */
+    public string $voucherInput = '';
+
+    /** Kode voucher yang sudah dipakai; divalidasi ulang di server setiap render dan saat memesan. */
+    #[Locked]
+    public string $voucherCode = '';
+
+    public function mount(): void
+    {
+        if ($this->items->isEmpty()) {
+            Flux::toast(variant: 'warning', text: 'Keranjang Anda masih kosong.');
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        if ($this->items->contains(fn ($item) => $item->problem() !== null)) {
+            Flux::toast(variant: 'warning', text: 'Ada produk di keranjang yang perlu disesuaikan sebelum checkout.');
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        $user = Auth::user();
+        $default = $user->addresses()->orderByDesc('is_default')->latest('id')->first();
+
+        if ($default) {
+            $this->selectedAddressId = (string) $default->id;
+            $this->fillFrom($default);
+        } else {
+            $this->recipient_name = $user->name;
+        }
+    }
+
+    #[Computed]
+    public function items(): Collection
+    {
+        return app(CartService::class)->items(Auth::user());
+    }
+
+    /** Jumlah barang sebelum potongan voucher. */
+    #[Computed]
+    public function subtotal(): int
+    {
+        return (int) $this->items->sum(fn ($item) => $item->subtotal());
+    }
+
+    /** Voucher yang sedang dipakai, atau null bila belum ada atau sudah tidak berlaku. */
+    #[Computed]
+    public function activeVoucher(): ?Voucher
+    {
+        if ($this->voucherCode === '') {
+            return null;
+        }
+
+        try {
+            return app(VoucherService::class)->resolve($this->voucherCode, Auth::user(), $this->subtotal);
+        } catch (VoucherException) {
+            return null;
+        }
+    }
+
+    #[Computed]
+    public function discount(): int
+    {
+        return $this->activeVoucher?->discountFor($this->subtotal) ?? 0;
+    }
+
+    #[Computed]
+    public function total(): int
+    {
+        return $this->subtotal - $this->discount;
+    }
+
+    #[Computed]
+    public function addresses(): Collection
+    {
+        return Auth::user()->addresses()->orderByDesc('is_default')->latest('id')->get();
+    }
+
+    public function applyVoucher(): void
+    {
+        $this->resetErrorBag('voucherInput');
+
+        $code = Voucher::normalize($this->voucherInput);
+
+        if ($code === '') {
+            $this->addError('voucherInput', 'Masukkan kode voucher.');
+
+            return;
+        }
+
+        try {
+            app(VoucherService::class)->resolve($code, Auth::user(), $this->subtotal);
+        } catch (VoucherException $e) {
+            $this->addError('voucherInput', $e->getMessage());
+
+            return;
+        }
+
+        $this->voucherCode = $code;
+        $this->voucherInput = '';
+        unset($this->activeVoucher, $this->discount, $this->total);
+
+        Flux::toast(variant: 'success', text: 'Voucher dipakai.');
+    }
+
+    public function removeVoucher(): void
+    {
+        $this->voucherCode = '';
+        unset($this->activeVoucher, $this->discount, $this->total);
+    }
+
+    public function updatedSelectedAddressId(string $value): void
+    {
+        $this->resetValidation();
+
+        if ($value === '') {
+            $this->reset(['phone', 'address', 'city', 'province', 'postal_code']);
+            $this->recipient_name = Auth::user()->name;
+
+            return;
+        }
+
+        $saved = Auth::user()->addresses()->find($value);
+
+        if ($saved) {
+            $this->saveAddress = false;
+            $this->fillFrom($saved);
+        }
+    }
+
+    private function fillFrom(Address $saved): void
+    {
+        $this->recipient_name = $saved->recipient_name;
+        $this->phone = $saved->phone;
+        $this->address = $saved->address;
+        $this->city = $saved->city;
+        $this->province = $saved->province;
+        $this->postal_code = $saved->postal_code;
+    }
+
+    protected function rules(): array
+    {
+        return [
+            ...$this->addressRules(),
+            'notes' => ['nullable', 'string', 'max:500'],
+            'saveAddress' => ['boolean'],
+            'label' => [Rule::requiredIf($this->saveAddress && $this->selectedAddressId === ''), 'nullable', 'string', 'max:50'],
+        ];
+    }
+
+    public function placeOrder(): void
+    {
+        $validated = $this->validate();
+        $user = Auth::user();
+
+        try {
+            $order = app(PlaceOrder::class)->handle($user, [
+                'recipient_name' => trim($validated['recipient_name']),
+                'phone' => trim($validated['phone']),
+                'shipping_address' => trim($validated['address']),
+                'city' => trim($validated['city']),
+                'province' => trim($validated['province']),
+                'postal_code' => $validated['postal_code'],
+                'notes' => trim($validated['notes'] ?? '') ?: null,
+            ], $this->activeVoucher?->code);
+        } catch (VoucherException $e) {
+            // Voucher gagal di detik terakhir (misalnya kuota baru habis): tetap di checkout.
+            $this->voucherCode = '';
+            unset($this->activeVoucher, $this->discount, $this->total);
+            $this->addError('voucherInput', $e->getMessage());
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        } catch (\InvalidArgumentException $e) {
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        if ($validated['saveAddress'] && $this->selectedAddressId === '') {
+            $user->addresses()->create([
+                'label' => trim($validated['label']),
+                'recipient_name' => trim($validated['recipient_name']),
+                'phone' => trim($validated['phone']),
+                'address' => trim($validated['address']),
+                'city' => trim($validated['city']),
+                'province' => trim($validated['province']),
+                'postal_code' => $validated['postal_code'],
+                'is_default' => ! $user->addresses()->exists(),
+            ]);
+        }
+
+        $this->redirectRoute('checkout.success', $order, navigate: true);
+    }
+}; ?>
+
+<div>
+    <div class="mb-8">
+        <h1 class="text-4xl font-bold tracking-tight text-blue-950 dark:text-white">Checkout</h1>
+        <p class="mt-1 text-blue-900/70 dark:text-zinc-400">Lengkapi data di bawah untuk menyelesaikan pesananmu.</p>
+    </div>
+
+    <form wire:submit="placeOrder" novalidate>
+        <div class="grid items-start gap-6 lg:grid-cols-3">
+            <div class="space-y-6 lg:col-span-2">
+                {{-- 1. Kontak --}}
+                <section class="rounded-2xl border border-blue-100 bg-white p-6 dark:border-zinc-700 dark:bg-zinc-900">
+                    <div class="mb-5 flex items-center gap-3">
+                        <span class="flex size-8 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white">1</span>
+                        <h2 class="text-xl font-semibold text-blue-950 dark:text-white">Kontak</h2>
+                    </div>
+
+                    <div class="grid gap-5 sm:grid-cols-2">
+                        <flux:input label="Email" type="email" value="{{ auth()->user()->email }}" readonly />
+                        <flux:input wire:model="phone" label="Nomor telepon" type="tel" inputmode="tel" placeholder="08xxxxxxxxxx" autocomplete="tel" />
+                    </div>
+                </section>
+
+                {{-- 2. Alamat pengiriman --}}
+                <section class="rounded-2xl border border-blue-100 bg-white p-6 dark:border-zinc-700 dark:bg-zinc-900">
+                    <div class="mb-5 flex items-center gap-3">
+                        <span class="flex size-8 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white">2</span>
+                        <h2 class="text-xl font-semibold text-blue-950 dark:text-white">Alamat pengiriman</h2>
+                    </div>
+
+                    <div class="space-y-5">
+                        @if ($this->addresses->isNotEmpty())
+                            <flux:field>
+                                <flux:label>Alamat tersimpan</flux:label>
+                                <x-admin.select wire:model.live="selectedAddressId">
+                                    <option value="">Gunakan alamat baru</option>
+                                    @foreach ($this->addresses as $saved)
+                                        <option value="{{ $saved->id }}">{{ $saved->label }} - {{ $saved->recipient_name }}, {{ $saved->city }}</option>
+                                    @endforeach
+                                </x-admin.select>
+                            </flux:field>
+                        @endif
+
+                        <flux:input wire:model="recipient_name" label="Nama penerima" type="text" placeholder="Nama lengkap" autocomplete="name" />
+
+                        <flux:textarea wire:model="address" label="Alamat lengkap" rows="3" placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan" />
+
+                        <div class="grid gap-5 sm:grid-cols-2">
+                            <flux:input wire:model="province" label="Provinsi" type="text" />
+                            <flux:input wire:model="city" label="Kota / Kabupaten" type="text" />
+                        </div>
+
+                        <div class="grid gap-5 sm:grid-cols-2">
+                            <flux:input wire:model="postal_code" label="Kode pos" type="text" inputmode="numeric" maxlength="5" />
+                            <flux:input wire:model="notes" label="Catatan untuk penjual (opsional)" type="text" placeholder="Contoh: titip di satpam" />
+                        </div>
+
+                        @if ($selectedAddressId === '')
+                            <div class="space-y-3 border-t border-blue-100 pt-4 dark:border-zinc-700">
+                                <flux:checkbox wire:model.live="saveAddress" label="Simpan alamat ini untuk pembelian berikutnya" />
+
+                                @if ($saveAddress)
+                                    <flux:input wire:model="label" label="Simpan sebagai" type="text" placeholder="Contoh: Rumah, Kantor" />
+                                @endif
+                            </div>
+                        @endif
+                    </div>
+                </section>
+
+                <p class="text-sm text-blue-900/60 dark:text-zinc-400">
+                    Pesanan dibuat dengan status Pending. Pembayaran dan pengiriman dikonfirmasi oleh toko.
+                </p>
+
+                <button
+                    type="submit"
+                    wire:loading.attr="disabled"
+                    wire:target="placeOrder"
+                    class="w-full rounded-full bg-blue-700 px-6 py-3.5 text-base font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                >
+                    <span wire:loading.remove wire:target="placeOrder">Buat Pesanan</span>
+                    <span wire:loading wire:target="placeOrder">Memproses...</span>
+                </button>
+            </div>
+
+            {{-- Ringkasan --}}
+            <aside class="rounded-3xl bg-blue-50 p-6 lg:sticky lg:top-6 dark:bg-zinc-800">
+                <h2 class="text-2xl font-bold tracking-tight text-blue-950 dark:text-white">Pesanan kamu</h2>
+
+                <ul class="mt-5 space-y-4">
+                    @foreach ($this->items as $item)
+                        <li class="flex items-center gap-3" wire:key="line-{{ $item->id }}">
+                            <div class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white dark:bg-zinc-700">
+                                @if ($item->product->image_path)
+                                    <img src="{{ $item->product->imageUrl() }}" alt="{{ $item->product->name }}" class="size-full object-cover">
+                                @else
+                                    <flux:icon name="photo" class="size-6 text-blue-300" />
+                                @endif
+                            </div>
+
+                            <div class="min-w-0 flex-1">
+                                <div class="line-clamp-2 text-sm font-medium text-blue-950 dark:text-white">{{ $item->product->name }}</div>
+                                <div class="text-xs text-blue-900/60 dark:text-zinc-400">{{ $item->quantity }} x <x-shop.price :product="$item->product" /></div>
+                            </div>
+
+                            <div class="whitespace-nowrap text-sm font-medium text-blue-950 dark:text-white">
+                                {{ \App\Support\Rupiah::format($item->subtotal()) }}
+                            </div>
+                        </li>
+                    @endforeach
+                </ul>
+
+                <div class="mt-5 space-y-2 border-t border-blue-200/70 pt-4 text-sm dark:border-zinc-600">
+                    <div class="flex justify-between">
+                        <span class="text-blue-900/70 dark:text-zinc-400">Subtotal</span>
+                        <span class="text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->subtotal) }}</span>
+                    </div>
+                </div>
+
+                {{-- Voucher --}}
+                <div class="mt-4 space-y-3 border-t border-blue-200/70 pt-4 text-sm dark:border-zinc-600">
+                    @if ($this->activeVoucher)
+                        <div class="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 dark:bg-zinc-700">
+                            <div class="min-w-0">
+                                <div class="font-semibold text-blue-950 dark:text-white">{{ $this->activeVoucher->code }}</div>
+                                <div class="text-xs text-blue-900/60 dark:text-zinc-400">Voucher dipakai</div>
+                            </div>
+                            <button type="button" wire:click="removeVoucher" class="text-xs font-medium text-red-600 hover:underline">Hapus</button>
+                        </div>
+
+                        <div class="flex justify-between">
+                            <span class="text-blue-900/70 dark:text-zinc-400">Potongan voucher</span>
+                            <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($this->discount) }}</span>
+                        </div>
+                    @else
+                        <div>
+                            <div class="flex items-start gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <flux:input
+                                        wire:model="voucherInput"
+                                        wire:keydown.enter.prevent="applyVoucher"
+                                        type="text"
+                                        placeholder="Kode voucher"
+                                        autocomplete="off"
+                                        class="uppercase"
+                                    />
+                                </div>
+                                <button
+                                    type="button"
+                                    wire:click="applyVoucher"
+                                    wire:loading.attr="disabled"
+                                    wire:target="applyVoucher"
+                                    class="rounded-full bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                                >Pakai</button>
+                            </div>
+                            <flux:error name="voucherInput" />
+                        </div>
+                    @endif
+                </div>
+
+                <div class="mt-4 flex items-baseline justify-between border-t border-blue-200/70 pt-4 dark:border-zinc-600">
+                    <span class="text-lg font-semibold text-blue-950 dark:text-white">Total</span>
+                    <span class="text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->total) }}</span>
+                </div>
+
+                <a href="{{ route('cart') }}" wire:navigate class="mt-5 inline-block text-sm font-medium text-blue-700 hover:underline">&larr; Kembali ke keranjang</a>
+            </aside>
+        </div>
+    </form>
+</div>
+
+===== ⚡checkout-success.blade.php =====
+<?php
+
+use App\Models\Order;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.checkout')] #[Title('Pesanan berhasil dibuat')] class extends Component {
+    #[Locked]
+    public int $orderId;
+
+    public function mount(Order $order): void
+    {
+        // Pesanan milik orang lain diperlakukan seolah tidak ada.
+        abort_unless($order->user_id === Auth::id(), 404);
+
+        $this->orderId = $order->id;
+    }
+
+    #[Computed]
+    public function order(): Order
+    {
+        return Order::query()
+            ->where('user_id', Auth::id())
+            ->with('items')
+            ->findOrFail($this->orderId);
+    }
+}; ?>
+
+<div class="mx-auto max-w-2xl text-center">
+    @php($order = $this->order)
+
+    <div class="mx-auto flex size-20 items-center justify-center rounded-full bg-blue-700 text-white">
+        <flux:icon name="check" class="size-10" />
+    </div>
+
+    <h1 class="mt-8 text-4xl font-bold tracking-tight text-blue-950 sm:text-5xl dark:text-white">Pesanan berhasil dibuat</h1>
+
+    <p class="mx-auto mt-4 max-w-md text-blue-900/70 dark:text-zinc-400">
+        Terima kasih, {{ \Illuminate\Support\Str::before(auth()->user()->name, ' ') }}.
+        Pesananmu sudah kami terima dan sedang menunggu konfirmasi toko.
+    </p>
+
+    <div class="mt-8 rounded-3xl bg-blue-50 p-6 text-left sm:p-8 dark:bg-zinc-800">
+        <dl class="space-y-3 text-sm">
+            <div class="flex justify-between gap-4">
+                <dt class="text-blue-900/70 dark:text-zinc-400">Nomor pesanan</dt>
+                <dd class="font-medium text-blue-950 dark:text-white">{{ $order->order_number }}</dd>
+            </div>
+            <div class="flex justify-between gap-4">
+                <dt class="text-blue-900/70 dark:text-zinc-400">Tanggal</dt>
+                <dd class="text-blue-950 dark:text-white">{{ $order->created_at->format('d/m/Y H:i') }}</dd>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+                <dt class="text-blue-900/70 dark:text-zinc-400">Status</dt>
+                <dd><flux:badge :color="$order->status->color()" size="sm">{{ $order->status->label() }}</flux:badge></dd>
+            </div>
+            <div class="flex justify-between gap-4">
+                <dt class="text-blue-900/70 dark:text-zinc-400">Jumlah barang</dt>
+                <dd class="text-blue-950 dark:text-white">{{ $order->items->sum('quantity') }}</dd>
+            </div>
+            <div class="flex justify-between gap-4">
+                <dt class="shrink-0 text-blue-900/70 dark:text-zinc-400">Alamat pengiriman</dt>
+                <dd class="text-end text-blue-950 dark:text-white">
+                    {{ $order->recipient_name }}, {{ $order->shipping_address }},
+                    {{ $order->city }}, {{ $order->province }} {{ $order->postal_code }}
+                </dd>
+            </div>
+        </dl>
+
+        <div class="mt-5 flex items-baseline justify-between border-t border-blue-200/70 pt-5 dark:border-zinc-600">
+            <span class="text-lg font-semibold text-blue-950 dark:text-white">Total</span>
+            <span class="text-3xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($order->total_amount) }}</span>
+        </div>
+    </div>
+
+    <div class="mt-6 rounded-2xl border border-blue-100 p-5 text-left dark:border-zinc-700">
+        <h2 class="text-lg font-semibold text-blue-950 dark:text-white">Langkah berikutnya</h2>
+        <p class="mt-1 text-sm text-blue-900/70 dark:text-zinc-400">
+            Pesananmu berstatus Pending. Toko akan mengonfirmasi pembayaran dan pengiriman.
+            Pantau perkembangannya lewat tombol Lacak pesanan.
+        </p>
+    </div>
+
+    <div class="mt-8 flex flex-wrap justify-center gap-3">
+        <a
+            href="{{ route('orders.show', $order) }}"
+            wire:navigate
+            class="inline-flex items-center rounded-full bg-blue-700 px-7 py-3 text-sm font-semibold text-white transition hover:bg-blue-800"
+        >
+            Lacak pesanan
+        </a>
+
+        <a
+            href="{{ route('products') }}"
+            wire:navigate
+            class="inline-flex items-center rounded-full border border-blue-950 px-7 py-3 text-sm font-semibold text-blue-950 transition hover:bg-blue-50 dark:border-white dark:text-white dark:hover:bg-zinc-800"
+        >
+            Lanjut belanja
+        </a>
+    </div>
+</div>
