@@ -28,12 +28,13 @@
                  Palette   : Navy (#022873) · Azure (#0088FF) · Royal (#0055D4)
 ```
 
+---
+
 ## ╭─ `~/Kanzila/brand-identity` :: Identitas Merek Resmi
 
 Berdasarkan dokumen **`KANZILA_Brand_Identity_revisi_v2.pdf`**, berikut adalah standar baku yang wajib diterapkan pada antarmuka web maupun materi komunikasi Kanzila.
 
 ### `01` · Inti Merek & Gaya Bahasa
-
 * **Positioning:** Platform ritel daring multi-kategori yang menyederhanakan belanja dalam satu website (`kanzila.id`) dengan informasi produk jelas, rincian biaya transparan, dan alur transaksi terstruktur.
 * **Tagline Utama:** *"Satu Tujuan, Banyak Kebutuhan."*
 * **Tagline Pendukung:** *"Belanja Lengkap, Lebih Praktis."*
@@ -43,7 +44,7 @@ Berdasarkan dokumen **`KANZILA_Brand_Identity_revisi_v2.pdf`**, berikut adalah s
 ### `02` · Sistem Warna Resmi (`60% Netral : 30% Navy : 10% Aksen`)
 
 | Peran | Nama Warna | HEX | Aturan Penggunaan |
-| :--- | :--- | :--- | :--- |
+| :--- | :--- | :---: | :--- |
 | **Primer / Struktural** | Deep Navy Blue | `#022873` | Logotype, heading utama, header, elemen struktural |
 | **Aksen & CTA** | Vibrant Azure Blue | `#0088FF` | Tombol utama, highlight, fokus input *(gunakan teks `#022873` di atasnya)* |
 | **Gradasi / Pendamping** | Royal Blue | `#0055D4` | Pendamping gradasi logo dan aksen sekunder |
@@ -58,55 +59,62 @@ Berdasarkan dokumen **`KANZILA_Brand_Identity_revisi_v2.pdf`**, berikut adalah s
 | **Status Gagal** | Error Red | `#EF4444` | Status gagal, batal, atau ditolak *(wajib disertai label teks/ikon)* |
 
 ### `03` · Tipografi & Standar UI
-
 * **Font Utama (Identitas):** `Plus Jakarta Sans` — Hero (`32-40px` Bold/ExtraBold), Judul Halaman (`20-24px` SemiBold), Harga (`18-22px` Bold), Paragraf (`14-16px` Regular).
 * **Sub Font (Form & Data):** `Inter` — Label (`14px` Medium), Input (`16px` Regular), Helper/Error (`12-13px`). Aktifkan angka tabular (`font-feature-settings: "tnum"`) untuk nominal, resi, kode pos, dan telepon.
 * **Ikonografi:** **Lucide Icons** (outline, ketebalan `1.75–2px`).
 * **Radius & Foto:** Kartu/Modal `12px`, Tombol/Input `8px`, Badge `rounded-full`. Foto produk wajib rasio `1:1` format **WebP** (`~400px` grid, `~1200px` zoom).
 
 ### `04` · Filosofi Logo
-
 * **Tas Belanja:** Wadah kokoh multi-kategori (*Satu Tujuan, Banyak Kebutuhan*).
 * **Huruf "K" Putih (Ruang Negatif):** Bersih, jujur, dan transparan di jantung pengalaman belanja.
 * **Orbit Biru Terang:** Alur transaksi terstruktur (dipilih → dibayar → dikirim → diterima).
 * **Kilau Bintang (Sparkle):** Kualitas pilihan dan keandalan sistem.
 
-## ╭─ `~/install` :: Cara Pasang di Laptop Lain (CachyOS / Fish)
+---
 
-> [!TIP]
-> Seluruh perintah di bawah ini ditulis khusus untuk **Fish Shell** di **CachyOS / Arch Linux**.
+## ╭─ `~/install` :: Cara Pasang di Laptop Lain (Multi-OS)
 
-### `01` · Pasang Paket Sistem (Jika Laptop Baru)
+Pilih langkah instalasi paket sistem sesuai sistem operasi Anda, lalu lanjutkan ke bagian **Setup Proyek**.
 
+### `A` · Arch Linux / CachyOS (Fish Shell)
 ```fish
 ❯ sudo pacman -Syu git php php-sqlite composer nodejs npm mariadb
 ❯ sudo systemctl enable --now mariadb
 ```
 
-### `02` · Clone Repository
-
-```fish
-❯ git clone https://github.com/AndrasPedia/Kanzila.git
-❯ cd Kanzila
+### `B` · Linux Berbasis Debian (Ubuntu / Linux Mint / Pop!_OS)
+```bash
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y git php php-cli php-mbstring php-xml php-curl php-zip php-mysql php-sqlite3 composer nodejs npm mariadb-server
+sudo systemctl enable --now mariadb
 ```
 
-### `03` · Install Dependensi & Setup `.env`
+### `C` · Windows (Laragon / PowerShell)
+1. Unduh dan pasang **Git for Windows**, **Node.js (LTS)**, serta **Laragon** (sudah termasuk PHP, Composer, & MySQL).
+2. Buka **PowerShell** atau **Terminal Laragon**, lalu pastikan semua alat sudah terbaca:
+```powershell
+git --version; php -v; composer -V; node -v; npm -v
+```
+3. Klik **Start All** di aplikasi Laragon untuk menyalakan MySQL.
 
-```fish
-❯ composer install
-❯ npm install
-❯ cp .env.example .env
-❯ php artisan key:generate
+---
+
+### `01` · Clone Repository (Semua OS)
+```bash
+git clone https://github.com/AndrasPedia/Kanzila.git
+cd Kanzila
 ```
 
-Edit file `.env` menggunakan editor terminal favorit Anda:
-
-```fish
-❯ micro .env
+### `02` · Install Dependensi & Setup `.env` (Semua OS)
+```bash
+composer install
+npm install
+cp .env.example .env
+php artisan key:generate
 ```
+*(Khusus Windows PowerShell jika `cp` tidak dikenali, gunakan: `copy .env.example .env`)*
 
-Isi konfigurasi database dan integrasi utama:
-
+Buka file `.env` (misal dengan `micro .env`, `nano .env`, atau VS Code `code .env`) lalu sesuaikan konfigurasi:
 ```env
 APP_NAME=Kanzila
 APP_URL=http://localhost:8000
@@ -124,34 +132,34 @@ XENDIT_WEBHOOK_TOKEN=your_xendit_webhook_token
 RAJAONGKIR_API_KEY=your_rajaongkir_api_key
 ```
 
-### `04` · Migrasi Database & Link Storage
-
-```fish
-❯ php artisan migrate --seed
-❯ php artisan storage:link
+### `03` · Migrasi Database & Link Storage (Semua OS)
+```bash
+php artisan migrate --seed
+php artisan storage:link
 ```
 
-### `05` · Jalankan Server Development
-
-Buka dua tab terminal di Fish:
+### `04` · Jalankan Server Development (Semua OS)
+Buka dua tab terminal terpisah:
 
 **Tab 1 (Frontend Vite):**
-```fish
-❯ npm run dev
+```bash
+npm run dev
 ```
 
 **Tab 2 (Backend Laravel):**
-```fish
-❯ php artisan serve
+```bash
+php artisan serve
 ```
 
 Akses melalui browser:
 * **Storefront:** `http://localhost:8000`
 * **Admin Hybrid:** `http://localhost:8000/admin/dashboard`
 
-## ╭─ `~/.config/fish/config.fish` :: Helper Function CachyOS
+---
 
-Tambahkan fungsi ini agar Anda cukup mengetik **`kanzila`** di terminal mana pun untuk membersihkan cache dan langsung menyalakan server:
+## ╭─ `~/.config/fish/config.fish` :: Helper Function (Khusus CachyOS / Arch)
+
+Tambahkan fungsi ini agar Anda cukup mengetik **`kanzila`** di terminal Fish mana pun untuk membersihkan cache dan langsung menyalakan server:
 
 ```fish
 function kanzila --description "Start Kanzila Laravel dev server"
@@ -166,10 +174,12 @@ function kanzila --description "Start Kanzila Laravel dev server"
 end
 ```
 
+---
+
 ## ╭─ `git status` :: Checklist Cepat Sebelum Publikasi
 
-- [ ] File master logo SVG/PNG (Horizontal, Stacked, Logomark, Monokrom) sudah tersedia.
-- [ ] Palet `#022873` & `#0088FF` diterapkan dengan kontras terbaca di mobile & desktop.
-- [ ] Subtotal, ongkir, biaya layanan, pajak, dan kebijakan retur tampil transparan sebelum checkout.
-- [ ] Integrasi **Xendit Webhook**, **COD**, dan **RajaOngkir** aktif tanpa klaim fitur berlebihan.
-- [ ] Kanal resmi terverifikasi (`order@kanzila.id`, `cs@kanzila.id`).
+* [ ] File master logo SVG/PNG (Horizontal, Stacked, Logomark, Monokrom) sudah tersedia.
+* [ ] Palet `#022873` & `#0088FF` diterapkan dengan kontras terbaca di mobile & desktop.
+* [ ] Subtotal, ongkir, biaya layanan, pajak, dan kebijakan retur tampil transparan sebelum checkout.
+* [ ] Integrasi **Xendit Webhook**, **COD**, dan **RajaOngkir** aktif tanpa klaim fitur berlebihan.
+* [ ] Kanal resmi terverifikasi (`order@kanzila.id`, `cs@kanzila.id`).
