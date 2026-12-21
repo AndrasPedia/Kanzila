@@ -14,18 +14,18 @@ class ChatService
      * Percakapan pelanggan dengan admin ($seller kosong) atau dengan satu toko penjual.
      * Dibuat otomatis saat pertama kali dibutuhkan.
      */
-public function conversationFor(User $customer, ?SellerProfile $seller = null): Conversation
-{
-    return Conversation::query()->firstOrCreate(
-        [
-            'user_id' => $customer->id,
-            'store_key' => $seller->id ?? 0,
-        ],
-        [
-            'seller_profile_id' => $seller?->id,
-        ],
-    );
-}
+    public function conversationFor(User $customer, ?SellerProfile $seller = null): Conversation
+    {
+        return Conversation::query()->firstOrCreate(
+            [
+                'user_id' => $customer->id,
+                'store_key' => $seller->id ?? 0,
+            ],
+            [
+                'seller_profile_id' => $seller?->id,
+            ],
+        );
+    }
 
     /**
      * Kirim pesan. Pesan dianggap dari pelanggan bila pengirimnya pemilik percakapan,
