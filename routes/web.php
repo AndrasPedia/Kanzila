@@ -97,6 +97,8 @@ Route::middleware(['auth', 'role:user', 'seller'])
         Route::livewire('pengaturan', 'pages::seller.settings')->name('settings');
 
         Route::livewire('notifikasi', 'pages::seller.notifications')->name('notifications');
+
+        Route::livewire('pesan', 'pages::seller.chat')->name('chat');
     });
 
 require __DIR__.'/settings.php';

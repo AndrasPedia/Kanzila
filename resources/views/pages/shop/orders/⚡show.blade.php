@@ -395,7 +395,7 @@ new #[Layout('layouts.user')] #[Title('Lacak Pesanan')] class extends Component 
                 @endif
 
                 <a
-                    href="{{ route('chat') }}"
+                    href="{{ route('chat', array_filter(['toko' => $this->order->seller?->slug])) }}"
                     wire:navigate
                     class="inline-flex items-center rounded-full border border-blue-950 px-5 py-2.5 text-sm font-semibold text-blue-950 transition hover:bg-blue-50 dark:border-white dark:text-white dark:hover:bg-zinc-800"
                 >
