@@ -1,0 +1,2381 @@
+﻿
+
+===== app\Enums\SellerStatus.php =====
+<?php
+
+namespace App\Enums;
+
+enum SellerStatus: string
+{
+    case Pending = 'pending';
+    case Approved = 'approved';
+    case Rejected = 'rejected';
+    case Suspended = 'suspended';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Pending => 'Menunggu',
+            self::Approved => 'Disetujui',
+            self::Rejected => 'Ditolak',
+            self::Suspended => 'Ditangguhkan',
+        };
+    }
+
+    public function color(): string
+    {
+        return match ($this) {
+            self::Pending => 'amber',
+            self::Approved => 'green',
+            self::Rejected => 'red',
+            self::Suspended => 'zinc',
+        };
+    }
+}
+
+===== app\Services\SellerService.php =====
+<?php
+
+namespace App\Services;
+
+use App\Enums\SellerStatus;
+use App\Enums\UserRole;
+use App\Models\SellerProfile;
+use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+class SellerService
+{
+    /**
+     * Ajukan diri jadi penjual. Pengajuan yang ditolak boleh dikirim ulang.
+     *
+     * @param  array{store_name: string, description: string, phone: string}  $data
+     *
+     * @throws InvalidArgumentException jika akun tidak boleh mengajukan atau sudah punya pengajuan aktif
+     */
+    public function apply(User $user, array $data): SellerProfile
+    {
+        if ($user->role !== UserRole::User) {
+            throw new InvalidArgumentException('Hanya akun pelanggan yang dapat mengajukan diri sebagai penjual.');
+        }
+
+        $profile = SellerProfile::query()->where('user_id', $user->id)->first();
+
+        if ($profile !== null) {
+            if ($profile->status === SellerStatus::Pending) {
+                throw new InvalidArgumentException('Pengajuanmu masih menunggu persetujuan admin.');
+            }
+
+            if ($profile->status === SellerStatus::Approved) {
+                throw new InvalidArgumentException('Kamu sudah menjadi penjual.');
+            }
+
+            if ($profile->status === SellerStatus::Suspended) {
+                throw new InvalidArgumentException('Akun penjualmu sedang ditangguhkan. Hubungi admin.');
+            }
+        }
+
+        $name = trim($data['store_name']);
+
+        try {
+            $profile ??= new SellerProfile;
+
+            $profile->fill([
+                'store_name' => $name,
+                'slug' => SellerProfile::uniqueSlug($name, $profile->exists ? $profile->id : null),
+                'description' => trim($data['description']),
+                'phone' => trim($data['phone']),
+            ]);
+
+            $profile->forceFill([
+                'user_id' => $user->id,
+                'status' => SellerStatus::Pending,
+                'status_note' => null,
+                'reviewed_at' => null,
+            ]);
+
+            $profile->save();
+        } catch (UniqueConstraintViolationException) {
+            throw new InvalidArgumentException('Nama toko ini sudah dipakai.');
+        }
+
+        return $profile;
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    public function approve(SellerProfile $profile): void
+    {
+        $this->transition($profile, [SellerStatus::Pending, SellerStatus::Rejected], SellerStatus::Approved, null);
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    public function reject(SellerProfile $profile, string $note): void
+    {
+        $this->transition($profile, [SellerStatus::Pending], SellerStatus::Rejected, trim($note));
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    public function suspend(SellerProfile $profile, string $note): void
+    {
+        $this->transition($profile, [SellerStatus::Approved], SellerStatus::Suspended, trim($note));
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    public function reinstate(SellerProfile $profile): void
+    {
+        $this->transition($profile, [SellerStatus::Suspended], SellerStatus::Approved, null);
+    }
+
+    /**
+     * @param  array<int, SellerStatus>  $from
+     */
+    private function transition(SellerProfile $profile, array $from, SellerStatus $to, ?string $note): void
+    {
+        DB::transaction(function () use ($profile, $from, $to, $note): void {
+            // Kunci baris agar dua admin tidak saling menimpa.
+            $current = SellerProfile::query()->lockForUpdate()->findOrFail($profile->id);
+
+            if (! in_array($current->status, $from, true)) {
+                throw new InvalidArgumentException(
+                    "Status penjual tidak dapat diubah dari {$current->status->label()} ke {$to->label()}."
+                );
+            }
+
+            $current->forceFill([
+                'status' => $to,
+                'status_note' => $note,
+                'reviewed_at' => now(),
+            ])->save();
+        });
+
+        $profile->refresh();
+    }
+}
+
+===== app\Http\Middleware\EnsureUserIsSeller.php =====
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class EnsureUserIsSeller
+{
+    /**
+     * Izinkan request hanya untuk penjual yang pengajuannya sudah disetujui.
+     * Penjual yang ditangguhkan otomatis kehilangan akses.
+     */
+    public function handle(Request $request, Closure $next): Response
+    {
+        $user = $request->user();
+
+        abort_unless(
+            $user && $user->isSeller(),
+            403,
+            'Halaman ini hanya untuk penjual yang sudah disetujui.'
+        );
+
+        return $next($request);
+    }
+}
+
+===== app\Models\User.php =====
+<?php
+
+namespace App\Models;
+
+use App\Enums\UserRole;
+use Carbon\CarbonInterface;
+use Database\Factories\UserFactory;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Str;
+use Laravel\Fortify\Contracts\PasskeyUser;
+use Laravel\Fortify\PasskeyAuthenticatable;
+use Laravel\Fortify\TwoFactorAuthenticatable;
+
+/**
+ * @property int $id
+ * @property string $name
+ * @property string $email
+ * @property CarbonInterface|null $email_verified_at
+ * @property string $password
+ * @property UserRole $role
+ * @property string|null $two_factor_secret
+ * @property string|null $two_factor_recovery_codes
+ * @property CarbonInterface|null $two_factor_confirmed_at
+ * @property string|null $remember_token
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ */
+#[Fillable(['name', 'email', 'password'])]
+#[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
+class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
+{
+    /** @use HasFactory<UserFactory> */
+    use HasFactory, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable;
+
+    /**
+     * Nilai bawaan atribut model baru: setiap akun baru berstatus User biasa.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'role' => 'user',
+    ];
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'email_verified_at' => 'datetime',
+            'password' => 'hashed',
+            'role' => UserRole::class,
+        ];
+    }
+
+    /**
+     * Get the user's initials
+     */
+    public function initials(): string
+    {
+        $initials = Str::initials($this->name, true);
+
+        return Str::length($initials) > 1
+            ? Str::substr($initials, 0, 1).Str::substr($initials, -1)
+            : $initials;
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->role === UserRole::Admin;
+    }
+
+    /**
+     * Penjual = pelanggan yang pengajuannya disetujui admin (dan tidak sedang ditangguhkan).
+     */
+    public function isSeller(): bool
+    {
+        return $this->role === UserRole::User && $this->sellerProfile?->isApproved() === true;
+    }
+
+    /**
+     * Nama route halaman utama sesuai role pengguna.
+     */
+    public function dashboardRoute(): string
+    {
+        return $this->isAdmin() ? 'admin.dashboard' : 'user.dashboard';
+    }
+
+    /**
+     * @return HasOne<SellerProfile, $this>
+     */
+    public function sellerProfile(): HasOne
+    {
+        return $this->hasOne(SellerProfile::class);
+    }
+
+    /**
+     * @return HasMany<Address, $this>
+     */
+    public function addresses(): HasMany
+    {
+        return $this->hasMany(Address::class);
+    }
+
+    /**
+     * @return HasOne<Cart, $this>
+     */
+    public function cart(): HasOne
+    {
+        return $this->hasOne(Cart::class);
+    }
+
+    /**
+     * @return HasOne<Conversation, $this>
+     */
+    public function conversation(): HasOne
+    {
+        return $this->hasOne(Conversation::class)->whereNull('seller_profile_id');
+    }
+
+    /**
+     * @return HasMany<Order, $this>
+     */
+    public function orders(): HasMany
+    {
+        return $this->hasMany(Order::class);
+    }
+}
+
+===== database\factories\SellerProfileFactory.php =====
+<?php
+
+namespace Database\Factories;
+
+use App\Enums\SellerStatus;
+use App\Models\SellerProfile;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Support\Str;
+
+/**
+ * @extends Factory<SellerProfile>
+ */
+class SellerProfileFactory extends Factory
+{
+    /**
+     * @return array<string, mixed>
+     */
+    public function definition(): array
+    {
+        $name = 'Toko '.fake()->unique()->bothify('???-####');
+
+        return [
+            'user_id' => User::factory(),
+            'store_name' => $name,
+            'slug' => Str::slug($name),
+            'description' => 'Menjual berbagai perlengkapan berkualitas dengan harga bersahabat.',
+            'phone' => '08'.fake()->numerify('##########'),
+            'status' => SellerStatus::Pending,
+        ];
+    }
+
+    public function approved(): static
+    {
+        return $this->state(fn () => [
+            'status' => SellerStatus::Approved,
+            'reviewed_at' => now(),
+        ]);
+    }
+
+    public function rejected(): static
+    {
+        return $this->state(fn () => [
+            'status' => SellerStatus::Rejected,
+            'status_note' => 'Deskripsi toko kurang jelas.',
+            'reviewed_at' => now(),
+        ]);
+    }
+
+    public function suspended(): static
+    {
+        return $this->state(fn () => [
+            'status' => SellerStatus::Suspended,
+            'status_note' => 'Melanggar aturan toko.',
+            'reviewed_at' => now(),
+        ]);
+    }
+}
+
+===== bootstrap\app.php =====
+<?php
+
+use App\Http\Middleware\EnsureUserHasRole;
+use App\Http\Middleware\EnsureUserIsSeller;
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+        commands: __DIR__.'/../routes/console.php',
+        health: '/up',
+    )
+    ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->alias([
+            'role' => EnsureUserHasRole::class,
+            'seller' => EnsureUserIsSeller::class,
+        ]);
+    })
+    ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->shouldRenderJsonWhen(
+            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+        );
+    })->create();
+
+===== routes\web.php =====
+<?php
+
+use App\Http\Controllers\DashboardRedirectController;
+use Illuminate\Support\Facades\Route;
+
+// Toko (terbuka untuk umum)
+Route::livewire('/', 'pages::shop.home')->name('home');
+Route::livewire('produk', 'pages::shop.products')->name('products');
+Route::livewire('faq', 'pages::shop.faq')->name('faq');
+Route::livewire('tentang', 'pages::shop.about')->name('about');
+Route::livewire('blog', 'pages::shop.blog')->name('blog');
+Route::livewire('blog/{slug}', 'pages::shop.article')
+    ->where('slug', '[a-z0-9\-]+')
+    ->name('blog.show');
+Route::livewire('products/{product:slug}', 'pages::shop.product')->name('shop.product');
+Route::livewire('toko/{slug}', 'pages::shop.store')
+    ->where('slug', '[a-z0-9\-]+')
+    ->name('store.show');
+Route::livewire('cart', 'pages::shop.cart')
+    ->middleware(['auth', 'role:user'])
+    ->name('cart');
+
+// Pintu masuk setelah login: dialihkan sesuai role.
+Route::get('dashboard', DashboardRedirectController::class)
+    ->middleware('auth')
+    ->name('dashboard');
+
+// Area Admin
+Route::middleware(['auth', 'role:admin'])
+    ->prefix('admin')
+    ->name('admin.')
+    ->group(function () {
+        Route::livewire('dashboard', 'pages::admin.dashboard')->name('dashboard');
+
+        Route::livewire('products', 'pages::admin.products.index')->name('products.index');
+        Route::livewire('products/create', 'pages::admin.products.form')->name('products.create');
+        Route::livewire('products/{product}/edit', 'pages::admin.products.form')->name('products.edit');
+
+        Route::livewire('articles', 'pages::admin.articles.index')->name('articles.index');
+        Route::livewire('articles/create', 'pages::admin.articles.form')->name('articles.create');
+        Route::livewire('articles/{article}/edit', 'pages::admin.articles.form')->name('articles.edit');
+
+        Route::livewire('orders', 'pages::admin.orders.index')->name('orders.index');
+        Route::livewire('orders/{order}', 'pages::admin.orders.show')->name('orders.show');
+
+        Route::livewire('users', 'pages::admin.users.index')->name('users.index');
+        Route::livewire('users/{user}', 'pages::admin.users.show')->name('users.show');
+
+        Route::livewire('sellers', 'pages::admin.sellers')->name('sellers');
+
+        Route::livewire('chat', 'pages::admin.chat')->name('chat');
+        Route::livewire('categories', 'pages::admin.categories')->name('categories');
+        Route::livewire('vouchers', 'pages::admin.vouchers')->name('vouchers');
+
+        Route::livewire('faqs', 'pages::admin.faqs')->name('faqs');
+        Route::livewire('langganan-email', 'pages::admin.subscribers')->name('subscribers');
+
+        Route::livewire('pengaturan-toko', 'pages::admin.store-settings')->name('store');
+    });
+
+// Area User
+Route::middleware(['auth', 'role:user'])->group(function () {
+    Route::livewire('checkout', 'pages::shop.checkout')->name('checkout');
+    Route::livewire('checkout/selesai/{order}', 'pages::shop.checkout-success')->name('checkout.success');
+
+    Route::livewire('orders', 'pages::shop.orders.index')->name('orders.index');
+    Route::livewire('orders/{order}', 'pages::shop.orders.show')->name('orders.show');
+    Route::livewire('chat', 'pages::shop.chat')->name('chat');
+
+    Route::livewire('account', 'pages::shop.account.profile')->name('account.profile');
+    Route::livewire('account/addresses', 'pages::shop.account.addresses')->name('account.addresses');
+
+    Route::livewire('account/cart', 'pages::shop.account-cart')->name('account.cart');
+    Route::livewire('user/dashboard', 'pages::shop.dashboard')->name('user.dashboard');
+
+    Route::livewire('favorit', 'pages::shop.favorites')->name('account.favorites');
+    Route::livewire('notifikasi', 'pages::shop.notifications')->name('account.notifications');
+
+    // Pengajuan jadi penjual
+    Route::livewire('jadi-penjual', 'pages::shop.seller-apply')->name('seller.apply');
+});
+
+// Area Penjual (pelanggan yang sudah disetujui admin)
+Route::middleware(['auth', 'role:user', 'seller'])
+    ->prefix('toko-saya')
+    ->name('seller.')
+    ->group(function () {
+        Route::livewire('/', 'pages::seller.dashboard')->name('dashboard');
+
+        Route::livewire('produk', 'pages::seller.products.index')->name('products.index');
+        Route::livewire('produk/baru', 'pages::seller.products.form')->name('products.create');
+        Route::livewire('produk/{product}/edit', 'pages::seller.products.form')->name('products.edit');
+
+        Route::livewire('pesanan', 'pages::seller.orders.index')->name('orders.index');
+        Route::livewire('pesanan/{order}', 'pages::seller.orders.show')->name('orders.show');
+
+        Route::livewire('pengaturan', 'pages::seller.settings')->name('settings');
+
+        Route::livewire('notifikasi', 'pages::seller.notifications')->name('notifications');
+
+        Route::livewire('pesan', 'pages::seller.chat')->name('chat');
+    });
+
+require __DIR__.'/settings.php';
+
+===== resources\views\layouts\user.blade.php =====
+<!DOCTYPE html>
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+    <head>
+        @include('partials.head')
+    </head>
+    <body class="min-h-screen bg-blue-50/60 dark:bg-zinc-900">
+        @php
+            $mainMenu = [
+                ['Dashboard', 'home', 'user.dashboard', ['user.dashboard']],
+                ['Pesanan Saya', 'shopping-bag', 'orders.index', ['orders.*']],
+                ['Favorit', 'heart', 'account.favorites', ['account.favorites']],
+            ];
+
+            $cartActive = request()->routeIs('account.cart');
+            $chatActive = request()->routeIs('chat');
+
+            $accountMenu = [
+                ['Profil', 'user', 'account.profile', ['account.profile']],
+                ['Alamat Saya', 'map-pin', 'account.addresses', ['account.addresses']],
+            ];
+
+            $linkBase = 'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition';
+            $linkActive = 'bg-blue-600 text-white';
+            $linkIdle = 'text-blue-100/80 hover:bg-white/10 hover:text-white';
+        @endphp
+
+        <flux:sidebar
+            sticky
+            collapsible="mobile"
+            class="border-e border-blue-950! bg-blue-950! text-white dark:border-blue-950! dark:bg-blue-950!"
+        >
+            <flux:sidebar.header>
+                <a href="{{ route('user.dashboard') }}" wire:navigate class="flex items-center gap-2 px-2">
+                    <x-store-logo image-class="size-8 bg-white p-0.5" name-class="text-xl font-bold tracking-tight text-white" />
+                    <span class="text-[10px] font-semibold uppercase tracking-widest text-blue-300">Akun</span>
+                </a>
+
+                <flux:sidebar.collapse class="text-white lg:hidden" />
+            </flux:sidebar.header>
+
+            <nav class="mt-2 flex flex-col gap-1">
+                <div class="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-blue-300/70">Menu Saya</div>
+
+                @foreach ($mainMenu as [$label, $icon, $routeName, $patterns])
+                    @php($active = request()->routeIs(...$patterns))
+
+                    <a
+                        href="{{ route($routeName) }}"
+                        wire:navigate
+                        @class([$linkBase, $linkActive => $active, $linkIdle => ! $active])
+                    >
+                        <flux:icon :name="$icon" class="size-5" />
+                        {{ $label }}
+                    </a>
+                @endforeach
+
+                <a
+                    href="{{ route('chat') }}"
+                    wire:navigate
+                    @class([$linkBase, $linkActive => $chatActive, $linkIdle => ! $chatActive])
+                >
+                    <flux:icon name="chat-bubble-left-right" class="size-5" />
+                    <span class="flex items-center gap-2">
+                        Chat Penjual
+                        <livewire:pages::chat.unread-badge />
+                    </span>
+                </a>
+
+                <a
+                    href="{{ route('account.cart') }}"
+                    wire:navigate
+                    @class([$linkBase, $linkActive => $cartActive, $linkIdle => ! $cartActive])
+                >
+                    <flux:icon name="shopping-cart" class="size-5" />
+                    Keranjang
+                </a>
+
+                @php($notificationsActive = request()->routeIs('account.notifications'))
+
+                <a
+                    href="{{ route('account.notifications') }}"
+                    wire:navigate
+                    @class([$linkBase, $linkActive => $notificationsActive, $linkIdle => ! $notificationsActive])
+                >
+                    <flux:icon name="bell-alert" class="size-5" />
+                    <span class="flex items-center gap-2">
+                        Notifikasi
+                        <livewire:pages::notifications.badge audience="buyer" />
+                    </span>
+                </a>
+
+                @if (auth()->user()->isSeller())
+                    <div class="px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-blue-300/70">Penjual</div>
+
+                    <a
+                        href="{{ route('seller.dashboard') }}"
+                        wire:navigate
+                        class="{{ $linkBase }} border border-white/20 text-white hover:bg-white/10"
+                    >
+                        <flux:icon name="building-storefront" class="size-5" />
+                        <span class="flex flex-1 items-center justify-between">
+                            Toko Saya
+                            <span aria-hidden="true">&rarr;</span>
+                        </span>
+                    </a>
+                @else
+                    @php($applyActive = request()->routeIs('seller.apply'))
+
+                    <a
+                        href="{{ route('seller.apply') }}"
+                        wire:navigate
+                        @class([$linkBase, $linkActive => $applyActive, $linkIdle => ! $applyActive])
+                    >
+                        <flux:icon name="building-storefront" class="size-5" />
+                        Jadi Penjual
+                    </a>
+                @endif
+
+                <div class="px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-blue-300/70">Akun</div>
+
+                @foreach ($accountMenu as [$label, $icon, $routeName, $patterns])
+                    @php($active = request()->routeIs(...$patterns))
+
+                    <a
+                        href="{{ route($routeName) }}"
+                        wire:navigate
+                        @class([$linkBase, $linkActive => $active, $linkIdle => ! $active])
+                    >
+                        <flux:icon :name="$icon" class="size-5" />
+                        {{ $label }}
+                    </a>
+                @endforeach
+            </nav>
+
+            <flux:spacer />
+
+            <a
+                href="{{ route('home') }}"
+                class="flex items-center justify-between rounded-lg border border-white/20 px-3 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
+            >
+                Lihat Toko
+                <span aria-hidden="true">&rarr;</span>
+            </a>
+        </flux:sidebar>
+
+        {{-- Top bar untuk layar kecil --}}
+        <flux:header class="lg:hidden">
+            <flux:sidebar.toggle class="lg:hidden" icon="bars-2" inset="left" />
+            <flux:heading class="truncate">{{ $title ?? 'Akun Saya' }}</flux:heading>
+            <flux:spacer />
+            <x-admin.user-dropdown />
+        </flux:header>
+
+        <flux:main>
+            {{-- Top bar untuk layar besar --}}
+            <div class="mb-8 hidden items-center justify-between gap-4 lg:flex">
+                <div>
+                    {{-- Dashboard punya judul sapaan sendiri --}}
+                    @unless (request()->routeIs('user.dashboard'))
+                        <flux:heading size="xl" level="1" class="text-blue-950 dark:text-white">{{ $title ?? 'Akun Saya' }}</flux:heading>
+                    @endunless
+                </div>
+
+                <div class="ml-auto flex items-center gap-3">
+                    <a
+                        href="{{ route('chat') }}"
+                        wire:navigate
+                        aria-label="Chat Penjual"
+                        class="relative flex size-10 items-center justify-center rounded-full border border-blue-100 bg-white text-blue-900 transition hover:bg-blue-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+                    >
+                        <flux:icon name="bell" class="size-5" />
+                        <span class="absolute -end-1 -top-1">
+                            <livewire:pages::chat.unread-badge />
+                        </span>
+                    </a>
+
+                    <x-admin.user-dropdown />
+                </div>
+            </div>
+
+            {{ $slot }}
+        </flux:main>
+
+        @persist('toast')
+            <flux:toast.group>
+                <flux:toast />
+            </flux:toast.group>
+        @endpersist
+
+        @fluxScripts
+    </body>
+</html>
+
+===== resources\views\layouts\admin.blade.php =====
+<!DOCTYPE html>
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+    <head>
+        @include('partials.head')
+    </head>
+    <body class="min-h-screen bg-blue-50/60 dark:bg-zinc-900">
+        @php
+            $menu = [
+                ['Dashboard', 'home', 'admin.dashboard', ['admin.dashboard']],
+                ['Kategori', 'tag', 'admin.categories', ['admin.categories']],
+                ['Produk', 'cube', 'admin.products.index', ['admin.products.*']],
+                ['Pesanan', 'shopping-bag', 'admin.orders.index', ['admin.orders.*']],
+                ['Voucher', 'ticket', 'admin.vouchers', ['admin.vouchers']],
+                ['Pengguna', 'users', 'admin.users.index', ['admin.users.*']],
+                ['Penjual', 'building-storefront', 'admin.sellers', ['admin.sellers']],
+                ['Artikel', 'newspaper', 'admin.articles.index', ['admin.articles.*']],
+                ['FAQ', 'question-mark-circle', 'admin.faqs', ['admin.faqs']],
+                ['Langganan Email', 'envelope', 'admin.subscribers', ['admin.subscribers']],
+                ['Pengaturan Toko', 'cog-6-tooth', 'admin.store', ['admin.store']],
+            ];
+            $chatActive = request()->routeIs('admin.chat');
+        @endphp
+
+        <flux:sidebar
+            sticky
+            collapsible="mobile"
+            class="border-e border-blue-950! bg-blue-950! text-white dark:border-blue-950! dark:bg-blue-950!"
+        >
+            <flux:sidebar.header>
+                <a href="{{ route('admin.dashboard') }}" wire:navigate class="flex items-center gap-2 px-2">
+                    <x-store-logo image-class="size-8 bg-white p-0.5" name-class="text-xl font-bold tracking-tight text-white" />
+                    <span class="text-[10px] font-semibold uppercase tracking-widest text-blue-300">Admin</span>
+                </a>
+
+                <flux:sidebar.collapse class="text-white lg:hidden" />
+            </flux:sidebar.header>
+
+            <nav class="mt-2 flex flex-col gap-1">
+                @foreach ($menu as [$label, $icon, $routeName, $patterns])
+                    @php($active = request()->routeIs(...$patterns))
+
+                    <a
+                        href="{{ route($routeName) }}"
+                        wire:navigate
+                        @class([
+                            'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition',
+                            'bg-blue-600 text-white' => $active,
+                            'text-blue-100/80 hover:bg-white/10 hover:text-white' => ! $active,
+                        ])
+                    >
+                        <flux:icon :name="$icon" class="size-5" />
+                        {{ $label }}
+                    </a>
+                @endforeach
+
+                <a
+                    href="{{ route('admin.chat') }}"
+                    wire:navigate
+                    @class([
+                        'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition',
+                        'bg-blue-600 text-white' => $chatActive,
+                        'text-blue-100/80 hover:bg-white/10 hover:text-white' => ! $chatActive,
+                    ])
+                >
+                    <flux:icon name="chat-bubble-left-right" class="size-5" />
+                    <span class="flex items-center gap-2">
+                        Pesan
+                        <livewire:pages::chat.unread-badge />
+                    </span>
+                </a>
+            </nav>
+
+            <flux:spacer />
+
+            <a
+                href="{{ route('home') }}"
+                class="flex items-center justify-between rounded-lg border border-white/20 px-3 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
+            >
+                Lihat toko
+                <span aria-hidden="true">&rarr;</span>
+            </a>
+        </flux:sidebar>
+
+        {{-- Top bar untuk layar kecil --}}
+        <flux:header class="lg:hidden">
+            <flux:sidebar.toggle class="lg:hidden" icon="bars-2" inset="left" />
+            <flux:heading class="truncate">{{ $title ?? 'Admin' }}</flux:heading>
+            <flux:spacer />
+            <x-admin.user-dropdown />
+        </flux:header>
+
+        <flux:main>
+            {{-- Top bar untuk layar besar --}}
+            <div class="mb-8 hidden items-center justify-between gap-4 lg:flex">
+                <div>
+                    {{-- Dashboard punya judul sapaan sendiri --}}
+                    @unless (request()->routeIs('admin.dashboard'))
+                        <flux:heading size="xl" level="1" class="text-blue-950 dark:text-white">{{ $title ?? 'Admin' }}</flux:heading>
+                    @endunless
+                </div>
+
+                <div class="ml-auto flex items-center gap-3">
+                    <a
+                        href="{{ route('admin.chat') }}"
+                        wire:navigate
+                        aria-label="Pesan"
+                        class="relative flex size-10 items-center justify-center rounded-full border border-blue-100 bg-white text-blue-900 transition hover:bg-blue-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+                    >
+                        <flux:icon name="bell" class="size-5" />
+                        <span class="absolute -end-1 -top-1">
+                            <livewire:pages::chat.unread-badge />
+                        </span>
+                    </a>
+
+                    <x-admin.user-dropdown />
+                </div>
+            </div>
+
+            {{ $slot }}
+        </flux:main>
+
+        @persist('toast')
+            <flux:toast.group>
+                <flux:toast />
+            </flux:toast.group>
+        @endpersist
+
+        @fluxScripts
+    </body>
+</html>
+
+===== C:\Users\ASUS\proyek\online-shop\database\migrations\2026_12_19_011242_create_seller_profiles_table.php =====
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('seller_profiles', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id')->unique()->constrained()->cascadeOnDelete();
+            $table->string('store_name', 60)->unique();
+            $table->string('slug', 80)->unique();
+            $table->text('description');
+            $table->string('phone', 20);
+            $table->string('status', 12)->default('pending')->index();
+            $table->string('status_note', 255)->nullable(); // alasan ditolak atau ditangguhkan
+            $table->timestamp('reviewed_at')->nullable();
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('seller_profiles');
+    }
+};
+
+===== C:\Users\ASUS\proyek\online-shop\database\migrations\2026_12_21_023610_add_logo_to_seller_profiles_table.php =====
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('seller_profiles', function (Blueprint $table) {
+            $table->string('logo_path')->nullable()->after('phone');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('seller_profiles', function (Blueprint $table) {
+            $table->dropColumn('logo_path');
+        });
+    }
+};
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\orders\⚡show.blade.php =====
+<?php
+
+use App\Actions\Orders\UpdateOrderStatus;
+use App\Enums\OrderStatus;
+use App\Models\Order;
+use Flux\Flux;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.admin')] #[Title('Detail Pesanan')] class extends Component {
+    #[Locked]
+    public int $orderId;
+
+    public string $newStatus = '';
+
+    public function mount(Order $order): void
+    {
+        $this->orderId = $order->id;
+    }
+
+    #[Computed]
+    public function order(): Order
+    {
+        return Order::with(['user', 'seller', 'items', 'statusHistories'])->findOrFail($this->orderId);
+    }
+
+    public function updateStatus(): void
+    {
+        $this->validate([
+            'newStatus' => ['required', Rule::enum(OrderStatus::class)],
+        ]);
+
+        try {
+            app(UpdateOrderStatus::class)->handle($this->order, OrderStatus::from($this->newStatus));
+        } catch (\InvalidArgumentException $e) {
+            $this->addError('newStatus', $e->getMessage());
+
+            return;
+        }
+
+        unset($this->order);
+        $this->newStatus = '';
+
+        Flux::toast(variant: 'success', text: 'Status pesanan berhasil diperbarui.');
+    }
+}; ?>
+
+<section class="w-full space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <flux:heading size="lg">{{ $this->order->order_number }}</flux:heading>
+            <flux:text>Dibuat pada {{ $this->order->created_at->format('d/m/Y H:i') }}</flux:text>
+        </div>
+
+        <div class="flex items-center gap-3">
+            <flux:badge :color="$this->order->status->color()">{{ $this->order->status->label() }}</flux:badge>
+            <flux:button icon="arrow-left" :href="route('admin.orders.index')" wire:navigate>Kembali</flux:button>
+        </div>
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-3">
+        <div class="lg:col-span-2">
+            <x-admin.panel title="Item Pesanan" flush>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm">
+                        <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
+                            <tr>
+                                <th class="px-5 py-3 font-medium">Produk</th>
+                                <th class="px-5 py-3 font-medium">Harga</th>
+                                <th class="px-5 py-3 font-medium">Jumlah</th>
+                                <th class="px-5 py-3 font-medium text-end">Subtotal</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                            @foreach ($this->order->items as $item)
+                                <tr wire:key="item-{{ $item->id }}">
+                                    <td class="px-5 py-3 font-medium text-zinc-900 dark:text-white">{{ $item->product_name }}</td>
+                                    <td class="px-5 py-3 whitespace-nowrap">{{ \App\Support\Rupiah::format($item->price) }}</td>
+                                    <td class="px-5 py-3">{{ $item->quantity }}</td>
+                                    <td class="px-5 py-3 text-end whitespace-nowrap">{{ \App\Support\Rupiah::format($item->subtotal()) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                        <tfoot class="border-t border-zinc-200 dark:border-zinc-700">
+                            @if ($this->order->discount_amount > 0)
+                                <tr>
+                                    <td colspan="3" class="px-5 py-2 text-end text-zinc-500">Subtotal</td>
+                                    <td class="px-5 py-2 text-end whitespace-nowrap">{{ \App\Support\Rupiah::format($this->order->subtotal()) }}</td>
+                                </tr>
+                                <tr>
+                                    <td colspan="3" class="px-5 py-2 text-end text-zinc-500">Voucher {{ $this->order->voucher_code }}</td>
+                                    <td class="px-5 py-2 text-end font-medium whitespace-nowrap text-green-600">-{{ \App\Support\Rupiah::format($this->order->discount_amount) }}</td>
+                                </tr>
+                            @endif
+                            <tr>
+                                <td colspan="3" class="px-5 py-3 text-end font-medium">Total</td>
+                                <td class="px-5 py-3 text-end text-base font-semibold whitespace-nowrap text-zinc-900 dark:text-white">
+                                    {{ \App\Support\Rupiah::format($this->order->total_amount) }}
+                                </td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </x-admin.panel>
+        </div>
+
+        <div class="space-y-6">
+            <x-admin.panel title="Perbarui Status">
+                @php($next = $this->order->status->allowedTransitions())
+
+                @if ($next === [])
+                    <flux:text>Pesanan ini sudah berstatus akhir, sehingga statusnya tidak dapat diubah lagi.</flux:text>
+                @else
+                    <form wire:submit="updateStatus" class="space-y-4" novalidate>
+                        <flux:field>
+                            <flux:label>Status baru</flux:label>
+                            <x-admin.select wire:model.live="newStatus">
+                                <option value="">Pilih status</option>
+                                @foreach ($next as $option)
+                                    <option value="{{ $option->value }}">{{ $option->label() }}</option>
+                                @endforeach
+                            </x-admin.select>
+                            <flux:error name="newStatus" />
+                        </flux:field>
+
+                        @if ($newStatus === \App\Enums\OrderStatus::Cancelled->value)
+                            <flux:text class="text-sm text-amber-600 dark:text-amber-400">
+                                Stok produk pada pesanan ini akan dikembalikan.
+                            </flux:text>
+                        @endif
+
+                        <flux:button type="submit" variant="primary" class="w-full" wire:loading.attr="disabled" wire:target="updateStatus">
+                            Perbarui Status
+                        </flux:button>
+                    </form>
+                @endif
+            </x-admin.panel>
+
+            <x-admin.panel title="Riwayat Status">
+                <ol class="space-y-3 text-sm">
+                    @forelse ($this->order->statusHistories as $history)
+                        <li wire:key="history-{{ $history->id }}">
+                            <div class="text-zinc-500">{{ $history->created_at?->format('d/m/Y H:i') }}</div>
+                            <div class="text-zinc-900 dark:text-white">{{ $history->note ?? $history->status->historyNote() }}</div>
+                        </li>
+                    @empty
+                        <li class="text-zinc-500">Belum ada riwayat.</li>
+                    @endforelse
+                </ol>
+            </x-admin.panel>
+
+            <x-admin.panel title="Penjual">
+                <div class="text-sm">
+                    <div class="font-medium text-zinc-900 dark:text-white">{{ $this->order->seller?->store_name ?? 'Toko (dikelola admin)' }}</div>
+                    @if ($this->order->seller)
+                        <div class="text-zinc-500">{{ $this->order->seller->phone }}</div>
+                    @endif
+                </div>
+            </x-admin.panel>
+
+            <x-admin.panel title="Pelanggan">
+                <div class="text-sm">
+                    <div class="font-medium text-zinc-900 dark:text-white">{{ $this->order->user->name }}</div>
+                    <div class="text-zinc-500">{{ $this->order->user->email }}</div>
+                </div>
+            </x-admin.panel>
+
+            <x-admin.panel title="Pengiriman">
+                <dl class="space-y-3 text-sm">
+                    <div>
+                        <dt class="text-zinc-500">Penerima</dt>
+                        <dd class="font-medium text-zinc-900 dark:text-white">{{ $this->order->recipient_name }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-zinc-500">Telepon</dt>
+                        <dd class="text-zinc-900 dark:text-white">{{ $this->order->phone }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-zinc-500">Alamat</dt>
+                        <dd class="text-zinc-900 dark:text-white">
+                            {{ $this->order->shipping_address }}<br>
+                            {{ $this->order->city }}, {{ $this->order->province }} {{ $this->order->postal_code }}
+                        </dd>
+                    </div>
+                    @if ($this->order->notes)
+                        <div>
+                            <dt class="text-zinc-500">Catatan</dt>
+                            <dd class="text-zinc-900 dark:text-white">{{ $this->order->notes }}</dd>
+                        </div>
+                    @endif
+                </dl>
+            </x-admin.panel>
+        </div>
+    </div>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout-success.blade.php =====
+<?php
+
+use App\Models\Order;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.checkout')] #[Title('Pesanan berhasil dibuat')] class extends Component {
+    #[Locked]
+    public int $orderId;
+
+    public function mount(Order $order): void
+    {
+        // Pesanan milik orang lain diperlakukan seolah tidak ada.
+        abort_unless($order->user_id === Auth::id(), 404);
+
+        $this->orderId = $order->id;
+    }
+
+    /**
+     * Semua pesanan dari checkout yang sama (satu per toko).
+     *
+     * @return Collection<int, Order>
+     */
+    #[Computed]
+    public function orders(): Collection
+    {
+        $order = Order::query()
+            ->where('user_id', Auth::id())
+            ->findOrFail($this->orderId);
+
+        return Order::query()
+            ->where('user_id', Auth::id())
+            ->when(
+                $order->checkout_ref !== null,
+                fn ($query) => $query->where('checkout_ref', $order->checkout_ref),
+                fn ($query) => $query->whereKey($order->id),
+            )
+            ->with(['items', 'seller'])
+            ->orderBy('id')
+            ->get();
+    }
+}; ?>
+
+<div class="mx-auto max-w-2xl text-center">
+    @php($orders = $this->orders)
+    @php($multiple = $orders->count() > 1)
+
+    <div class="mx-auto flex size-20 items-center justify-center rounded-full bg-blue-700 text-white">
+        <flux:icon name="check" class="size-10" />
+    </div>
+
+    <h1 class="mt-8 text-4xl font-bold tracking-tight text-blue-950 sm:text-5xl dark:text-white">Pesanan berhasil dibuat</h1>
+
+    <p class="mx-auto mt-4 max-w-md text-blue-900/70 dark:text-zinc-400">
+        Terima kasih, {{ \Illuminate\Support\Str::before(auth()->user()->name, ' ') }}.
+        Pesananmu sudah kami terima dan sedang menunggu konfirmasi toko.
+    </p>
+
+    @if ($multiple)
+        <p class="mx-auto mt-3 max-w-md rounded-xl bg-blue-50 px-4 py-2 text-sm text-blue-900/80 dark:bg-zinc-800 dark:text-zinc-300">
+            Barangmu berasal dari {{ $orders->count() }} toko, jadi dibuat {{ $orders->count() }} pesanan terpisah.
+            Tiap toko mengirim pesanannya sendiri.
+        </p>
+    @endif
+
+    @foreach ($orders as $order)
+        <div class="mt-8 rounded-3xl bg-blue-50 p-6 text-left sm:p-8 dark:bg-zinc-800" wire:key="order-{{ $order->id }}">
+            <dl class="space-y-3 text-sm">
+                <div class="flex justify-between gap-4">
+                    <dt class="text-blue-900/70 dark:text-zinc-400">Nomor pesanan</dt>
+                    <dd class="font-medium text-blue-950 dark:text-white">{{ $order->order_number }}</dd>
+                </div>
+                @if ($order->seller)
+                    <div class="flex justify-between gap-4">
+                        <dt class="text-blue-900/70 dark:text-zinc-400">Toko</dt>
+                        <dd class="font-medium text-blue-950 dark:text-white">{{ $order->seller->store_name }}</dd>
+                    </div>
+                @endif
+                <div class="flex justify-between gap-4">
+                    <dt class="text-blue-900/70 dark:text-zinc-400">Tanggal</dt>
+                    <dd class="text-blue-950 dark:text-white">{{ $order->created_at->format('d/m/Y H:i') }}</dd>
+                </div>
+                <div class="flex items-center justify-between gap-4">
+                    <dt class="text-blue-900/70 dark:text-zinc-400">Status</dt>
+                    <dd><flux:badge :color="$order->status->color()" size="sm">{{ $order->status->label() }}</flux:badge></dd>
+                </div>
+                <div class="flex justify-between gap-4">
+                    <dt class="text-blue-900/70 dark:text-zinc-400">Jumlah barang</dt>
+                    <dd class="text-blue-950 dark:text-white">{{ $order->items->sum('quantity') }}</dd>
+                </div>
+                <div class="flex justify-between gap-4">
+                    <dt class="shrink-0 text-blue-900/70 dark:text-zinc-400">Alamat pengiriman</dt>
+                    <dd class="text-end text-blue-950 dark:text-white">
+                        {{ $order->recipient_name }}, {{ $order->shipping_address }},
+                        {{ $order->city }}, {{ $order->province }} {{ $order->postal_code }}
+                    </dd>
+                </div>
+            </dl>
+
+            <div class="mt-5 flex items-baseline justify-between border-t border-blue-200/70 pt-5 dark:border-zinc-600">
+                <span class="text-lg font-semibold text-blue-950 dark:text-white">Total</span>
+                <span class="text-3xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($order->total_amount) }}</span>
+            </div>
+
+            @if ($multiple)
+                <a href="{{ route('orders.show', $order) }}" wire:navigate class="mt-4 inline-block text-sm font-medium text-blue-700 hover:underline">
+                    Lacak pesanan ini &rarr;
+                </a>
+            @endif
+        </div>
+    @endforeach
+
+    @if ($multiple)
+        <div class="mt-4 flex items-baseline justify-between rounded-2xl border border-blue-100 px-6 py-4 dark:border-zinc-700">
+            <span class="font-semibold text-blue-950 dark:text-white">Total semua pesanan</span>
+            <span class="text-xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($orders->sum('total_amount')) }}</span>
+        </div>
+    @endif
+
+    <div class="mt-6 rounded-2xl border border-blue-100 p-5 text-left dark:border-zinc-700">
+        <h2 class="text-lg font-semibold text-blue-950 dark:text-white">Langkah berikutnya</h2>
+        <p class="mt-1 text-sm text-blue-900/70 dark:text-zinc-400">
+            Pesananmu berstatus Pending. Toko akan mengonfirmasi pembayaran dan pengiriman.
+            Pantau perkembangannya lewat tombol Lacak pesanan.
+        </p>
+    </div>
+
+    <div class="mt-8 flex flex-wrap justify-center gap-3">
+        @if ($multiple)
+            <a
+                href="{{ route('orders.index') }}"
+                wire:navigate
+                class="inline-flex items-center rounded-full bg-blue-700 px-7 py-3 text-sm font-semibold text-white transition hover:bg-blue-800"
+            >
+                Lihat semua pesanan
+            </a>
+        @else
+            <a
+                href="{{ route('orders.show', $orders->first()) }}"
+                wire:navigate
+                class="inline-flex items-center rounded-full bg-blue-700 px-7 py-3 text-sm font-semibold text-white transition hover:bg-blue-800"
+            >
+                Lacak pesanan
+            </a>
+        @endif
+
+        <a
+            href="{{ route('products') }}"
+            wire:navigate
+            class="inline-flex items-center rounded-full border border-blue-950 px-7 py-3 text-sm font-semibold text-blue-950 transition hover:bg-blue-50 dark:border-white dark:text-white dark:hover:bg-zinc-800"
+        >
+            Lanjut belanja
+        </a>
+    </div>
+</div>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡checkout.blade.php =====
+<?php
+
+use App\Actions\Orders\PlaceOrder;
+use App\Concerns\AddressValidationRules;
+use App\Exceptions\VoucherException;
+use App\Models\Address;
+use App\Models\Voucher;
+use App\Services\CartService;
+use App\Services\VoucherService;
+use Flux\Flux;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
+    use AddressValidationRules;
+
+    public string $selectedAddressId = '';
+    public string $recipient_name = '';
+    public string $phone = '';
+    public string $address = '';
+    public string $city = '';
+    public string $province = '';
+    public string $postal_code = '';
+    public string $notes = '';
+    public bool $saveAddress = false;
+    public string $label = 'Rumah';
+
+    /** Isi kolom kode voucher yang sedang diketik. */
+    public string $voucherInput = '';
+
+    /** Kode voucher yang sudah dipakai; divalidasi ulang di server setiap render dan saat memesan. */
+    #[Locked]
+    public string $voucherCode = '';
+
+    public function mount(): void
+    {
+        if ($this->items->isEmpty()) {
+            Flux::toast(variant: 'warning', text: 'Keranjang Anda masih kosong.');
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        if ($this->items->contains(fn ($item) => $item->problem() !== null)) {
+            Flux::toast(variant: 'warning', text: 'Ada produk di keranjang yang perlu disesuaikan sebelum checkout.');
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        $user = Auth::user();
+        $default = $user->addresses()->orderByDesc('is_default')->latest('id')->first();
+
+        if ($default) {
+            $this->selectedAddressId = (string) $default->id;
+            $this->fillFrom($default);
+        } else {
+            $this->recipient_name = $user->name;
+        }
+    }
+
+    #[Computed]
+    public function items(): Collection
+    {
+        return app(CartService::class)->items(Auth::user());
+    }
+
+    /** Jumlah barang sebelum potongan voucher. */
+    #[Computed]
+    public function subtotal(): int
+    {
+        return (int) $this->items->sum(fn ($item) => $item->subtotal());
+    }
+
+    /** Voucher yang sedang dipakai, atau null bila belum ada atau sudah tidak berlaku. */
+    #[Computed]
+    public function activeVoucher(): ?Voucher
+    {
+        if ($this->voucherCode === '') {
+            return null;
+        }
+
+        try {
+            return app(VoucherService::class)->resolve($this->voucherCode, Auth::user(), $this->subtotal);
+        } catch (VoucherException) {
+            return null;
+        }
+    }
+
+    #[Computed]
+    public function discount(): int
+    {
+        return $this->activeVoucher?->discountFor($this->subtotal) ?? 0;
+    }
+
+    #[Computed]
+    public function total(): int
+    {
+        return $this->subtotal - $this->discount;
+    }
+
+    #[Computed]
+    public function addresses(): Collection
+    {
+        return Auth::user()->addresses()->orderByDesc('is_default')->latest('id')->get();
+    }
+
+    public function applyVoucher(): void
+    {
+        $this->resetErrorBag('voucherInput');
+
+        $code = Voucher::normalize($this->voucherInput);
+
+        if ($code === '') {
+            $this->addError('voucherInput', 'Masukkan kode voucher.');
+
+            return;
+        }
+
+        try {
+            app(VoucherService::class)->resolve($code, Auth::user(), $this->subtotal);
+        } catch (VoucherException $e) {
+            $this->addError('voucherInput', $e->getMessage());
+
+            return;
+        }
+
+        $this->voucherCode = $code;
+        $this->voucherInput = '';
+        unset($this->activeVoucher, $this->discount, $this->total);
+
+        Flux::toast(variant: 'success', text: 'Voucher dipakai.');
+    }
+
+    public function removeVoucher(): void
+    {
+        $this->voucherCode = '';
+        unset($this->activeVoucher, $this->discount, $this->total);
+    }
+
+    public function updatedSelectedAddressId(string $value): void
+    {
+        $this->resetValidation();
+
+        if ($value === '') {
+            $this->reset(['phone', 'address', 'city', 'province', 'postal_code']);
+            $this->recipient_name = Auth::user()->name;
+
+            return;
+        }
+
+        $saved = Auth::user()->addresses()->find($value);
+
+        if ($saved) {
+            $this->saveAddress = false;
+            $this->fillFrom($saved);
+        }
+    }
+
+    private function fillFrom(Address $saved): void
+    {
+        $this->recipient_name = $saved->recipient_name;
+        $this->phone = $saved->phone;
+        $this->address = $saved->address;
+        $this->city = $saved->city;
+        $this->province = $saved->province;
+        $this->postal_code = $saved->postal_code;
+    }
+
+    protected function rules(): array
+    {
+        return [
+            ...$this->addressRules(),
+            'notes' => ['nullable', 'string', 'max:500'],
+            'saveAddress' => ['boolean'],
+            'label' => [Rule::requiredIf($this->saveAddress && $this->selectedAddressId === ''), 'nullable', 'string', 'max:50'],
+        ];
+    }
+
+    public function placeOrder(): void
+    {
+        $validated = $this->validate();
+        $user = Auth::user();
+
+        try {
+            $order = app(PlaceOrder::class)->handle($user, [
+                'recipient_name' => trim($validated['recipient_name']),
+                'phone' => trim($validated['phone']),
+                'shipping_address' => trim($validated['address']),
+                'city' => trim($validated['city']),
+                'province' => trim($validated['province']),
+                'postal_code' => $validated['postal_code'],
+                'notes' => trim($validated['notes'] ?? '') ?: null,
+            ], $this->activeVoucher?->code);
+        } catch (VoucherException $e) {
+            // Voucher gagal di detik terakhir (misalnya kuota baru habis): tetap di checkout.
+            $this->voucherCode = '';
+            unset($this->activeVoucher, $this->discount, $this->total);
+            $this->addError('voucherInput', $e->getMessage());
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        } catch (\InvalidArgumentException $e) {
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        if ($validated['saveAddress'] && $this->selectedAddressId === '') {
+            $user->addresses()->create([
+                'label' => trim($validated['label']),
+                'recipient_name' => trim($validated['recipient_name']),
+                'phone' => trim($validated['phone']),
+                'address' => trim($validated['address']),
+                'city' => trim($validated['city']),
+                'province' => trim($validated['province']),
+                'postal_code' => $validated['postal_code'],
+                'is_default' => ! $user->addresses()->exists(),
+            ]);
+        }
+
+        $this->redirectRoute('checkout.success', $order, navigate: true);
+    }
+}; ?>
+
+<div>
+    <div class="mb-8">
+        <h1 class="text-4xl font-bold tracking-tight text-blue-950 dark:text-white">Checkout</h1>
+        <p class="mt-1 text-blue-900/70 dark:text-zinc-400">Lengkapi data di bawah untuk menyelesaikan pesananmu.</p>
+    </div>
+
+    <form wire:submit="placeOrder" novalidate>
+        <div class="grid items-start gap-6 lg:grid-cols-3">
+            <div class="space-y-6 lg:col-span-2">
+                {{-- 1. Kontak --}}
+                <section class="rounded-2xl border border-blue-100 bg-white p-6 dark:border-zinc-700 dark:bg-zinc-900">
+                    <div class="mb-5 flex items-center gap-3">
+                        <span class="flex size-8 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white">1</span>
+                        <h2 class="text-xl font-semibold text-blue-950 dark:text-white">Kontak</h2>
+                    </div>
+
+                    <div class="grid gap-5 sm:grid-cols-2">
+                        <flux:input label="Email" type="email" value="{{ auth()->user()->email }}" readonly />
+                        <flux:input wire:model="phone" label="Nomor telepon" type="tel" inputmode="tel" placeholder="08xxxxxxxxxx" autocomplete="tel" />
+                    </div>
+                </section>
+
+                {{-- 2. Alamat pengiriman --}}
+                <section class="rounded-2xl border border-blue-100 bg-white p-6 dark:border-zinc-700 dark:bg-zinc-900">
+                    <div class="mb-5 flex items-center gap-3">
+                        <span class="flex size-8 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white">2</span>
+                        <h2 class="text-xl font-semibold text-blue-950 dark:text-white">Alamat pengiriman</h2>
+                    </div>
+
+                    <div class="space-y-5">
+                        @if ($this->addresses->isNotEmpty())
+                            <flux:field>
+                                <flux:label>Alamat tersimpan</flux:label>
+                                <x-admin.select wire:model.live="selectedAddressId">
+                                    <option value="">Gunakan alamat baru</option>
+                                    @foreach ($this->addresses as $saved)
+                                        <option value="{{ $saved->id }}">{{ $saved->label }} - {{ $saved->recipient_name }}, {{ $saved->city }}</option>
+                                    @endforeach
+                                </x-admin.select>
+                            </flux:field>
+                        @endif
+
+                        <flux:input wire:model="recipient_name" label="Nama penerima" type="text" placeholder="Nama lengkap" autocomplete="name" />
+
+                        <flux:textarea wire:model="address" label="Alamat lengkap" rows="3" placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan" />
+
+                        <div class="grid gap-5 sm:grid-cols-2">
+                            <flux:input wire:model="province" label="Provinsi" type="text" />
+                            <flux:input wire:model="city" label="Kota / Kabupaten" type="text" />
+                        </div>
+
+                        <div class="grid gap-5 sm:grid-cols-2">
+                            <flux:input wire:model="postal_code" label="Kode pos" type="text" inputmode="numeric" maxlength="5" />
+                            <flux:input wire:model="notes" label="Catatan untuk penjual (opsional)" type="text" placeholder="Contoh: titip di satpam" />
+                        </div>
+
+                        @if ($selectedAddressId === '')
+                            <div class="space-y-3 border-t border-blue-100 pt-4 dark:border-zinc-700">
+                                <flux:checkbox wire:model.live="saveAddress" label="Simpan alamat ini untuk pembelian berikutnya" />
+
+                                @if ($saveAddress)
+                                    <flux:input wire:model="label" label="Simpan sebagai" type="text" placeholder="Contoh: Rumah, Kantor" />
+                                @endif
+                            </div>
+                        @endif
+                    </div>
+                </section>
+
+                <p class="text-sm text-blue-900/60 dark:text-zinc-400">
+                    Pesanan dibuat dengan status Pending. Pembayaran dan pengiriman dikonfirmasi oleh toko.
+                </p>
+
+                <button
+                    type="submit"
+                    wire:loading.attr="disabled"
+                    wire:target="placeOrder"
+                    class="w-full rounded-full bg-blue-700 px-6 py-3.5 text-base font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                >
+                    <span wire:loading.remove wire:target="placeOrder">Buat Pesanan</span>
+                    <span wire:loading wire:target="placeOrder">Memproses...</span>
+                </button>
+            </div>
+
+            {{-- Ringkasan --}}
+            <aside class="rounded-3xl bg-blue-50 p-6 lg:sticky lg:top-6 dark:bg-zinc-800">
+                <h2 class="text-2xl font-bold tracking-tight text-blue-950 dark:text-white">Pesanan kamu</h2>
+
+                <ul class="mt-5 space-y-4">
+                    @foreach ($this->items as $item)
+                        <li class="flex items-center gap-3" wire:key="line-{{ $item->id }}">
+                            <div class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white dark:bg-zinc-700">
+                                @if ($item->product->image_path)
+                                    <img src="{{ $item->product->imageUrl() }}" alt="{{ $item->product->name }}" class="size-full object-cover">
+                                @else
+                                    <flux:icon name="photo" class="size-6 text-blue-300" />
+                                @endif
+                            </div>
+
+                            <div class="min-w-0 flex-1">
+                                <div class="line-clamp-2 text-sm font-medium text-blue-950 dark:text-white">{{ $item->product->name }}</div>
+                                <div class="text-xs text-blue-900/60 dark:text-zinc-400">{{ $item->quantity }} x <x-shop.price :product="$item->product" /></div>
+                            </div>
+
+                            <div class="whitespace-nowrap text-sm font-medium text-blue-950 dark:text-white">
+                                {{ \App\Support\Rupiah::format($item->subtotal()) }}
+                            </div>
+                        </li>
+                    @endforeach
+                </ul>
+
+                @php($storeCount = $this->items->pluck('product.seller_profile_id')->unique()->count())
+
+                @if ($storeCount > 1)
+                    <p class="mt-4 rounded-xl bg-white px-3 py-2 text-xs text-blue-900/70 dark:bg-zinc-700 dark:text-zinc-300">
+                        Barangmu berasal dari {{ $storeCount }} toko, jadi akan dibuat {{ $storeCount }} pesanan terpisah.
+                    </p>
+                @endif
+
+                <div class="mt-5 space-y-2 border-t border-blue-200/70 pt-4 text-sm dark:border-zinc-600">
+                    <div class="flex justify-between">
+                        <span class="text-blue-900/70 dark:text-zinc-400">Subtotal</span>
+                        <span class="text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->subtotal) }}</span>
+                    </div>
+                </div>
+
+                {{-- Voucher --}}
+                <div class="mt-4 space-y-3 border-t border-blue-200/70 pt-4 text-sm dark:border-zinc-600">
+                    @if ($this->activeVoucher)
+                        <div class="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 dark:bg-zinc-700">
+                            <div class="min-w-0">
+                                <div class="font-semibold text-blue-950 dark:text-white">{{ $this->activeVoucher->code }}</div>
+                                <div class="text-xs text-blue-900/60 dark:text-zinc-400">Voucher dipakai</div>
+                            </div>
+                            <button type="button" wire:click="removeVoucher" class="text-xs font-medium text-red-600 hover:underline">Hapus</button>
+                        </div>
+
+                        <div class="flex justify-between">
+                            <span class="text-blue-900/70 dark:text-zinc-400">Potongan voucher</span>
+                            <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($this->discount) }}</span>
+                        </div>
+                    @else
+                        <div>
+                            <div class="flex items-start gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <flux:input
+                                        wire:model="voucherInput"
+                                        wire:keydown.enter.prevent="applyVoucher"
+                                        type="text"
+                                        placeholder="Kode voucher"
+                                        autocomplete="off"
+                                        class="uppercase"
+                                    />
+                                </div>
+                                <button
+                                    type="button"
+                                    wire:click="applyVoucher"
+                                    wire:loading.attr="disabled"
+                                    wire:target="applyVoucher"
+                                    class="rounded-full bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                                >Pakai</button>
+                            </div>
+                            <flux:error name="voucherInput" />
+                        </div>
+                    @endif
+                </div>
+
+                <div class="mt-4 flex items-baseline justify-between border-t border-blue-200/70 pt-4 dark:border-zinc-600">
+                    <span class="text-lg font-semibold text-blue-950 dark:text-white">Total</span>
+                    <span class="text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->total) }}</span>
+                </div>
+
+                <a href="{{ route('cart') }}" wire:navigate class="mt-5 inline-block text-sm font-medium text-blue-700 hover:underline">&larr; Kembali ke keranjang</a>
+            </aside>
+        </div>
+    </form>
+</div>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\⚡seller-apply.blade.php =====
+<?php
+
+use App\Enums\SellerStatus;
+use App\Models\SellerProfile;
+use App\Services\SellerService;
+use Flux\Flux;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.user')] #[Title('Jadi Penjual')] class extends Component {
+    public string $store_name = '';
+    public string $description = '';
+    public string $phone = '';
+
+    public function mount(): void
+    {
+        $profile = $this->profile;
+
+        // Pengajuan yang ditolak diisi ulang supaya mudah diperbaiki.
+        if ($profile?->status === SellerStatus::Rejected) {
+            $this->store_name = $profile->store_name;
+            $this->description = $profile->description;
+            $this->phone = $profile->phone;
+        }
+    }
+
+    #[Computed]
+    public function profile(): ?SellerProfile
+    {
+        return SellerProfile::query()->where('user_id', Auth::id())->first();
+    }
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    protected function rules(): array
+    {
+        return [
+            'store_name' => [
+                'required',
+                'string',
+                'min:3',
+                'max:60',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $taken = SellerProfile::query()
+                        ->whereRaw('lower(store_name) = ?', [mb_strtolower(trim((string) $value))])
+                        ->when($this->profile, fn ($query, $own) => $query->whereKeyNot($own->id))
+                        ->exists();
+
+                    if ($taken) {
+                        $fail('Nama toko ini sudah dipakai.');
+                    }
+                },
+            ],
+            'description' => ['required', 'string', 'min:20', 'max:1000'],
+            'phone' => ['required', 'string', 'regex:/^[0-9+\s\-]{8,20}$/'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function validationAttributes(): array
+    {
+        return [
+            'store_name' => 'nama toko',
+            'description' => 'deskripsi toko',
+            'phone' => 'nomor telepon',
+        ];
+    }
+
+    public function submit(): void
+    {
+        $validated = $this->validate();
+
+        try {
+            app(SellerService::class)->apply(Auth::user(), $validated);
+        } catch (\InvalidArgumentException $e) {
+            unset($this->profile);
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        }
+
+        unset($this->profile);
+        $this->reset(['store_name', 'description', 'phone']);
+
+        Flux::toast(variant: 'success', text: 'Pengajuan terkirim. Admin akan meninjaunya.');
+    }
+}; ?>
+
+<div class="max-w-2xl space-y-6">
+    @php($profile = $this->profile)
+
+    @if ($profile?->status === \App\Enums\SellerStatus::Pending)
+        <x-admin.panel title="Pengajuanmu sedang ditinjau" description="Admin akan memeriksa pengajuanmu. Kamu bisa menghubungi admin lewat Chat Penjual.">
+            <dl class="space-y-3 text-sm">
+                <div>
+                    <dt class="text-blue-900/60 dark:text-zinc-400">Nama toko</dt>
+                    <dd class="font-medium text-blue-950 dark:text-white">{{ $profile->store_name }}</dd>
+                </div>
+                <div>
+                    <dt class="text-blue-900/60 dark:text-zinc-400">Diajukan</dt>
+                    <dd class="text-blue-950 dark:text-white">{{ $profile->created_at?->format('d/m/Y H:i') }}</dd>
+                </div>
+            </dl>
+        </x-admin.panel>
+    @elseif ($profile?->status === \App\Enums\SellerStatus::Approved)
+        <x-admin.panel title="Kamu sudah menjadi penjual" description="Toko {{ $profile->store_name }} sudah aktif.">
+            <a
+                href="{{ route('seller.dashboard') }}"
+                wire:navigate
+                class="inline-flex items-center rounded-full bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800"
+            >
+                Buka Toko Saya
+            </a>
+        </x-admin.panel>
+    @elseif ($profile?->status === \App\Enums\SellerStatus::Suspended)
+        <x-admin.panel title="Akun penjualmu ditangguhkan" description="Kamu tidak bisa berjualan untuk sementara.">
+            <p class="text-sm text-blue-950 dark:text-white">Alasan: {{ $profile->status_note }}</p>
+            <a href="{{ route('chat') }}" wire:navigate class="mt-4 inline-block text-sm font-medium text-blue-700 hover:underline">Hubungi admin lewat Chat</a>
+        </x-admin.panel>
+    @else
+        @if ($profile?->status === \App\Enums\SellerStatus::Rejected)
+            <div class="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                <div class="font-semibold">Pengajuan sebelumnya ditolak</div>
+                <div class="mt-1">Alasan: {{ $profile->status_note }}</div>
+                <div class="mt-1">Perbaiki data di bawah, lalu kirim ulang.</div>
+            </div>
+        @endif
+
+        <x-admin.panel title="Ajukan jadi penjual" description="Isi data tokomu. Admin akan meninjau pengajuan sebelum kamu bisa berjualan.">
+            <form wire:submit="submit" class="space-y-5" novalidate>
+                <flux:input wire:model="store_name" label="Nama toko" type="text" placeholder="Contoh: Toko Maju Jaya" autocomplete="off" />
+
+                <flux:textarea wire:model="description" label="Deskripsi toko" rows="5" placeholder="Ceritakan apa yang kamu jual (minimal 20 karakter)" />
+
+                <flux:input wire:model="phone" label="Nomor telepon toko" type="tel" inputmode="tel" placeholder="08xxxxxxxxxx" />
+
+                <flux:text class="text-xs">
+                    Produk yang kamu tambahkan nanti akan ditinjau admin sebelum tampil di toko.
+                </flux:text>
+
+                <button
+                    type="submit"
+                    wire:loading.attr="disabled"
+                    wire:target="submit"
+                    class="rounded-full bg-blue-700 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                >
+                    <span wire:loading.remove wire:target="submit">Kirim Pengajuan</span>
+                    <span wire:loading wire:target="submit">Mengirim...</span>
+                </button>
+            </form>
+        </x-admin.panel>
+    @endif
+</div>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\shop\orders\⚡show.blade.php =====
+<?php
+
+use App\Actions\Orders\UpdateOrderStatus;
+use App\Enums\OrderStatus;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\Review;
+use App\Services\ReviewService;
+use Flux\Flux;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.user')] #[Title('Lacak Pesanan')] class extends Component {
+    #[Locked]
+    public int $orderId;
+
+    /** Produk yang sedang diulas di modal. */
+    #[Locked]
+    public ?int $reviewProductId = null;
+
+    public int $rating = 0;
+
+    public string $comment = '';
+
+    public function mount(Order $order): void
+    {
+        // Pesanan milik orang lain diperlakukan seolah tidak ada.
+        abort_unless($order->user_id === Auth::id(), 404);
+
+        $this->orderId = $order->id;
+    }
+
+    #[Computed]
+    public function order(): Order
+    {
+        return Order::query()
+            ->where('user_id', Auth::id())
+            ->with(['items.product', 'statusHistories', 'seller'])
+            ->findOrFail($this->orderId);
+    }
+
+    /**
+     * Riwayat perjalanan, terbaru lebih dulu.
+     *
+     * @return array<int, array{at: \Carbon\CarbonInterface|null, text: string}>
+     */
+    #[Computed]
+    public function timeline(): array
+    {
+        $histories = $this->order->statusHistories;
+
+        if ($histories->isEmpty()) {
+            return [['at' => $this->order->created_at, 'text' => OrderStatus::Pending->historyNote()]];
+        }
+
+        return $histories
+            ->map(fn ($history) => [
+                'at' => $history->created_at,
+                'text' => $history->note ?? $history->status->historyNote(),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return Collection<int, Order>
+     */
+    #[Computed]
+    public function otherOrders(): Collection
+    {
+        return Order::query()
+            ->where('user_id', Auth::id())
+            ->where('id', '!=', $this->orderId)
+            ->latest()
+            ->orderByDesc('id')
+            ->limit(3)
+            ->get();
+    }
+
+    /**
+     * Ulasan milik pelanggan untuk produk-produk di pesanan ini, dikunci per id produk.
+     *
+     * @return \Illuminate\Support\Collection<int, Review>
+     */
+    #[Computed]
+    public function myReviews(): \Illuminate\Support\Collection
+    {
+        $productIds = $this->order->items->pluck('product_id')->filter()->all();
+
+        return Review::query()
+            ->where('user_id', Auth::id())
+            ->whereIn('product_id', $productIds)
+            ->get()
+            ->keyBy('product_id');
+    }
+
+    #[Computed]
+    public function reviewItem(): ?OrderItem
+    {
+        return $this->reviewProductId === null ? null : $this->reviewableItem($this->reviewProductId);
+    }
+
+    /**
+     * Item pesanan yang boleh diulas: pesanan harus Selesai dan produknya masih ada.
+     */
+    private function reviewableItem(int $productId): ?OrderItem
+    {
+        if ($this->order->status !== OrderStatus::Completed) {
+            return null;
+        }
+
+        return $this->order->items->first(
+            fn (OrderItem $item) => $item->product_id === $productId && $item->product !== null
+        );
+    }
+
+    public function openReview(int $productId): void
+    {
+        $this->resetErrorBag();
+
+        if (! $this->reviewableItem($productId)) {
+            Flux::toast(variant: 'danger', text: 'Produk ini belum bisa diulas.');
+
+            return;
+        }
+
+        $this->reviewProductId = $productId;
+        unset($this->reviewItem);
+
+        $mine = $this->myReviews->get($productId);
+
+        $this->rating = $mine?->rating ?? 0;
+        $this->comment = $mine?->comment ?? '';
+
+        Flux::modal('review')->show();
+    }
+
+    public function submitReview(): void
+    {
+        $productId = $this->reviewProductId;
+
+        if ($productId === null || ! $this->reviewableItem($productId)) {
+            Flux::toast(variant: 'danger', text: 'Produk ini belum bisa diulas.');
+
+            return;
+        }
+
+        $this->validate(
+            [
+                'rating' => ['required', 'integer', 'between:1,5'],
+                'comment' => ['nullable', 'string', 'max:1000'],
+            ],
+            [
+                'rating.required' => 'Pilih rating 1 sampai 5 bintang.',
+                'rating.between' => 'Pilih rating 1 sampai 5 bintang.',
+            ],
+            ['comment' => 'ulasan'],
+        );
+
+        try {
+            app(ReviewService::class)->submit(
+                (int) Auth::id(),
+                $productId,
+                $this->rating,
+                trim($this->comment) ?: null,
+            );
+        } catch (\InvalidArgumentException $e) {
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        }
+
+        unset($this->myReviews);
+
+        Flux::modal('review')->close();
+        Flux::toast(variant: 'success', text: 'Terima kasih! Ulasanmu tersimpan.');
+    }
+
+    public function cancelOrder(): void
+    {
+        try {
+            app(UpdateOrderStatus::class)->handle($this->order, OrderStatus::Cancelled, OrderStatus::Pending);
+        } catch (\InvalidArgumentException $e) {
+            Flux::modal('cancel-order')->close();
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+            unset($this->order, $this->timeline);
+
+            return;
+        }
+
+        unset($this->order, $this->timeline);
+
+        Flux::modal('cancel-order')->close();
+        Flux::toast(variant: 'success', text: 'Pesanan berhasil dibatalkan.');
+    }
+
+    public function confirmReceived(): void
+    {
+        try {
+            app(UpdateOrderStatus::class)->handle(
+                $this->order,
+                OrderStatus::Completed,
+                OrderStatus::Shipped,
+                'Pesanan diterima oleh pelanggan',
+            );
+        } catch (\InvalidArgumentException $e) {
+            Flux::modal('confirm-received')->close();
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+            unset($this->order, $this->timeline);
+
+            return;
+        }
+
+        unset($this->order, $this->timeline);
+
+        Flux::modal('confirm-received')->close();
+        Flux::toast(variant: 'success', text: 'Terima kasih! Pesanan ditandai selesai.');
+    }
+}; ?>
+
+<div class="space-y-6">
+    @php($order = $this->order)
+
+    <p class="text-sm text-blue-900/70 dark:text-zinc-400">Pantau status dan posisi pesananmu.</p>
+
+    {{-- Kartu pelacakan --}}
+    <section class="rounded-2xl border border-blue-100 bg-white p-6 shadow-xs dark:border-zinc-700 dark:bg-zinc-900">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <div class="text-xs text-blue-900/60 dark:text-zinc-400">Nomor pesanan</div>
+                <h2 class="text-2xl font-bold tracking-tight text-blue-950 dark:text-white">{{ $order->order_number }}</h2>
+                @if ($order->seller)
+                    <div class="mt-1 text-sm text-blue-900/70 dark:text-zinc-400">Dijual oleh <span class="font-medium text-blue-950 dark:text-white">{{ $order->seller->store_name }}</span></div>
+                @endif
+                <div class="mt-1 text-sm text-blue-900/60 dark:text-zinc-400">Dibuat pada {{ $order->created_at->format('d/m/Y H:i') }}</div>
+            </div>
+
+            <flux:badge :color="$order->status->color()">{{ $order->status->label() }}</flux:badge>
+        </div>
+
+        @if ($order->status === \App\Enums\OrderStatus::Cancelled)
+            <p class="mt-6 text-sm text-red-600 dark:text-red-400">Pesanan ini telah dibatalkan.</p>
+        @else
+            @php($steps = [\App\Enums\OrderStatus::Pending, \App\Enums\OrderStatus::Processing, \App\Enums\OrderStatus::Shipped, \App\Enums\OrderStatus::Completed])
+            @php($current = array_search($order->status, $steps, true))
+            @php($finished = $order->status === \App\Enums\OrderStatus::Completed)
+
+            <ol class="mt-8 flex items-start">
+                @foreach ($steps as $index => $step)
+                    @php($done = $finished || $index < $current)
+                    @php($isCurrent = ! $finished && $index === $current)
+
+                    <li class="relative flex flex-1 flex-col items-center gap-2 text-center">
+                        @if ($index > 0)
+                            <span aria-hidden="true" class="absolute -left-1/2 top-4 h-0.5 w-full -translate-y-1/2 {{ $index <= $current ? 'bg-blue-700' : 'bg-blue-100 dark:bg-zinc-700' }}"></span>
+                        @endif
+
+                        <span @class([
+                            'relative z-10 flex size-8 items-center justify-center rounded-full',
+                            'bg-blue-700 text-white' => $done,
+                            'bg-blue-700 ring-4 ring-blue-100 dark:ring-blue-900' => $isCurrent,
+                            'border-2 border-blue-100 bg-white dark:border-zinc-600 dark:bg-zinc-900' => ! $done && ! $isCurrent,
+                        ])>
+                            @if ($done)
+                                <flux:icon name="check" class="size-4" />
+                            @elseif ($isCurrent)
+                                <span class="size-2.5 rounded-full bg-white"></span>
+                            @endif
+                        </span>
+
+                        <span class="text-xs {{ $done || $isCurrent ? 'font-medium text-blue-950 dark:text-white' : 'text-blue-900/50 dark:text-zinc-500' }}">
+                            {{ $step->label() }}
+                        </span>
+                    </li>
+                @endforeach
+            </ol>
+        @endif
+
+        <h3 class="mt-8 text-lg font-semibold text-blue-950 dark:text-white">Riwayat perjalanan</h3>
+
+        <ol class="mt-4 space-y-5 border-s border-blue-100 ps-5 dark:border-zinc-700">
+            @foreach ($this->timeline as $entry)
+                <li class="relative" wire:key="timeline-{{ $loop->index }}">
+                    <span class="absolute -start-[1.65rem] top-1.5 size-2.5 rounded-full {{ $loop->first ? 'bg-blue-700' : 'bg-blue-200 dark:bg-zinc-600' }}"></span>
+                    <div class="text-xs text-blue-900/60 dark:text-zinc-400">{{ $entry['at']?->format('d/m/Y H:i') }}</div>
+                    <div class="text-sm {{ $loop->first ? 'font-medium text-blue-950 dark:text-white' : 'text-blue-900/80 dark:text-zinc-300' }}">{{ $entry['text'] }}</div>
+                </li>
+            @endforeach
+        </ol>
+    </section>
+
+    <div class="grid gap-6 lg:grid-cols-2">
+        {{-- Produk dipesan --}}
+        <x-admin.panel title="Produk dipesan">
+            <ul class="mt-4 space-y-4">
+                @foreach ($order->items as $item)
+                    <li class="flex items-center gap-3" wire:key="item-{{ $item->id }}">
+                        <div class="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-blue-50 dark:bg-zinc-800">
+                            @if ($item->product?->image_path)
+                                <img src="{{ $item->product->imageUrl() }}" alt="{{ $item->product_name }}" class="size-full object-cover">
+                            @else
+                                <flux:icon name="photo" class="size-6 text-blue-300" />
+                            @endif
+                        </div>
+
+                        <div class="min-w-0 flex-1">
+                            <div class="line-clamp-2 text-sm font-medium text-blue-950 dark:text-white">{{ $item->product_name }}</div>
+                            <div class="text-xs text-blue-900/60 dark:text-zinc-400">{{ $item->quantity }} x {{ \App\Support\Rupiah::format($item->price) }}</div>
+                        </div>
+
+                        <div class="flex flex-col items-end gap-1">
+                            <div class="whitespace-nowrap text-sm font-medium text-blue-950 dark:text-white">
+                                {{ \App\Support\Rupiah::format($item->subtotal()) }}
+                            </div>
+
+                            @if ($order->status === \App\Enums\OrderStatus::Completed && $item->product)
+                                @php($mine = $this->myReviews->get($item->product_id))
+
+                                @if ($mine)
+                                    <x-shop.stars :rating="$mine->rating" />
+                                @endif
+
+                                <button
+                                    type="button"
+                                    wire:click="openReview({{ $item->product_id }})"
+                                    wire:loading.attr="disabled"
+                                    wire:target="openReview({{ $item->product_id }})"
+                                    class="text-xs font-medium text-blue-700 hover:underline disabled:opacity-60"
+                                >
+                                    {{ $mine ? 'Ubah ulasan' : 'Beri ulasan' }}
+                                </button>
+                            @endif
+                        </div>
+                    </li>
+                @endforeach
+            </ul>
+
+            @if ($order->discount_amount > 0)
+                <div class="mt-5 space-y-1 text-sm">
+                    <div class="flex justify-between">
+                        <span class="text-blue-900/70 dark:text-zinc-400">Subtotal</span>
+                        <span class="text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($order->subtotal()) }}</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-blue-900/70 dark:text-zinc-400">Voucher {{ $order->voucher_code }}</span>
+                        <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($order->discount_amount) }}</span>
+                    </div>
+                </div>
+            @endif
+
+            <div class="mt-5 flex items-baseline justify-between border-t border-blue-100 pt-4 dark:border-zinc-700">
+                <span class="font-semibold text-blue-950 dark:text-white">Total</span>
+                <span class="text-xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($order->total_amount) }}</span>
+            </div>
+        </x-admin.panel>
+
+        {{-- Alamat pengiriman dan tindakan --}}
+        <x-admin.panel title="Alamat pengiriman">
+            <dl class="mt-3 space-y-3 text-sm">
+                <div>
+                    <dt class="text-blue-900/60 dark:text-zinc-400">Penerima</dt>
+                    <dd class="font-medium text-blue-950 dark:text-white">{{ $order->recipient_name }}</dd>
+                </div>
+                <div>
+                    <dt class="text-blue-900/60 dark:text-zinc-400">Telepon</dt>
+                    <dd class="text-blue-950 dark:text-white">{{ $order->phone }}</dd>
+                </div>
+                <div>
+                    <dt class="text-blue-900/60 dark:text-zinc-400">Alamat</dt>
+                    <dd class="text-blue-950 dark:text-white">
+                        {{ $order->shipping_address }}<br>
+                        {{ $order->city }}, {{ $order->province }} {{ $order->postal_code }}
+                    </dd>
+                </div>
+                @if ($order->notes)
+                    <div>
+                        <dt class="text-blue-900/60 dark:text-zinc-400">Catatan</dt>
+                        <dd class="text-blue-950 dark:text-white">{{ $order->notes }}</dd>
+                    </div>
+                @endif
+            </dl>
+
+            <div class="mt-5 flex flex-wrap gap-3">
+                @if ($order->status === \App\Enums\OrderStatus::Shipped)
+                    <flux:modal.trigger name="confirm-received">
+                        <button type="button" class="inline-flex items-center rounded-full bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800">
+                            Pesanan diterima
+                        </button>
+                    </flux:modal.trigger>
+                @endif
+
+                <a
+                    href="{{ route('chat', array_filter(['toko' => $this->order->seller?->slug])) }}"
+                    wire:navigate
+                    class="inline-flex items-center rounded-full border border-blue-950 px-5 py-2.5 text-sm font-semibold text-blue-950 transition hover:bg-blue-50 dark:border-white dark:text-white dark:hover:bg-zinc-800"
+                >
+                    Butuh bantuan?
+                </a>
+            </div>
+
+            @if ($order->status === \App\Enums\OrderStatus::Pending)
+                <div class="mt-5 border-t border-blue-100 pt-4 dark:border-zinc-700">
+                    <p class="text-sm text-blue-900/70 dark:text-zinc-400">Pesanan yang masih Pending dapat dibatalkan. Stok produk akan dikembalikan.</p>
+
+                    <flux:modal.trigger name="cancel-order">
+                        <flux:button variant="danger" class="mt-3">Batalkan Pesanan</flux:button>
+                    </flux:modal.trigger>
+                </div>
+            @endif
+        </x-admin.panel>
+    </div>
+
+    {{-- Ulasan toko: hanya muncul untuk pesanan Selesai dari toko penjual --}}
+    <livewire:pages::shop.orders.store-review :order="$order" :key="'store-review-'.$order->id" />
+
+    {{-- Pesanan lainnya --}}
+    @if ($this->otherOrders->isNotEmpty())
+        <x-admin.panel title="Pesanan lainnya" flush>
+            <ul class="divide-y divide-blue-50 dark:divide-zinc-700">
+                @foreach ($this->otherOrders as $other)
+                    <li class="flex items-center justify-between gap-3 px-5 py-4" wire:key="other-{{ $other->id }}">
+                        <div class="min-w-0">
+                            <div class="font-medium text-blue-950 dark:text-white">{{ $other->order_number }}</div>
+                            <div class="text-xs text-blue-900/60 dark:text-zinc-400">
+                                {{ $other->created_at->format('d/m/Y') }} Â· {{ \App\Support\Rupiah::format($other->total_amount) }}
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-3">
+                            <flux:badge :color="$other->status->color()" size="sm">{{ $other->status->label() }}</flux:badge>
+                            <a href="{{ route('orders.show', $other) }}" wire:navigate class="text-sm font-medium text-blue-700 hover:underline">Lihat</a>
+                        </div>
+                    </li>
+                @endforeach
+            </ul>
+        </x-admin.panel>
+    @endif
+
+    <a href="{{ route('orders.index') }}" wire:navigate class="inline-block text-sm font-medium text-blue-700 hover:underline">â† Semua Pesanan</a>
+
+    <flux:modal name="confirm-received" class="min-w-[22rem]">
+        <div class="space-y-6">
+            <div>
+                <flux:heading size="lg">Pesanan sudah diterima?</flux:heading>
+                <flux:text class="mt-2">Pesanan <strong>{{ $order->order_number }}</strong> akan ditandai Selesai. Pastikan semua barang sudah kamu terima.</flux:text>
+            </div>
+
+            <div class="flex gap-2">
+                <flux:spacer />
+
+                <flux:modal.close>
+                    <flux:button variant="ghost">Belum</flux:button>
+                </flux:modal.close>
+
+                <flux:button variant="primary" wire:click="confirmReceived" wire:loading.attr="disabled" wire:target="confirmReceived">
+                    Ya, Sudah Diterima
+                </flux:button>
+            </div>
+        </div>
+    </flux:modal>
+
+    <flux:modal name="cancel-order" class="min-w-[22rem]">
+        <div class="space-y-6">
+            <div>
+                <flux:heading size="lg">Batalkan pesanan?</flux:heading>
+                <flux:text class="mt-2">Pesanan <strong>{{ $order->order_number }}</strong> akan dibatalkan dan tidak dapat diaktifkan kembali.</flux:text>
+            </div>
+
+            <div class="flex gap-2">
+                <flux:spacer />
+
+                <flux:modal.close>
+                    <flux:button variant="ghost">Kembali</flux:button>
+                </flux:modal.close>
+
+                <flux:button variant="danger" wire:click="cancelOrder" wire:loading.attr="disabled" wire:target="cancelOrder">
+                    Ya, Batalkan
+                </flux:button>
+            </div>
+        </div>
+    </flux:modal>
+
+    {{-- Modal ulasan: hanya ada untuk pesanan Selesai --}}
+    @if ($order->status === \App\Enums\OrderStatus::Completed)
+        <flux:modal name="review" class="w-full max-w-md">
+            <form wire:submit="submitReview" novalidate class="space-y-5">
+                <div>
+                    <flux:heading size="lg">Ulasan produk</flux:heading>
+                    <flux:text class="mt-1">{{ $this->reviewItem?->product_name }}</flux:text>
+                </div>
+
+                <div>
+                    <div class="flex items-center gap-1" role="group" aria-label="Pilih rating">
+                        @foreach (range(1, 5) as $star)
+                            <button
+                                type="button"
+                                wire:key="rate-{{ $star }}"
+                                wire:click="$set('rating', {{ $star }})"
+                                aria-label="{{ $star }} bintang"
+                                aria-pressed="{{ $rating >= $star ? 'true' : 'false' }}"
+                                class="rounded p-0.5 transition hover:scale-110"
+                            >
+                                <flux:icon
+                                    name="star"
+                                    variant="solid"
+                                    class="size-9 {{ $rating >= $star ? 'text-amber-400' : 'text-blue-100 dark:text-zinc-700' }}"
+                                />
+                            </button>
+                        @endforeach
+                    </div>
+
+                    <flux:error name="rating" />
+                </div>
+
+                <div>
+                    <flux:textarea wire:model="comment" rows="4" placeholder="Ceritakan pengalamanmu dengan produk ini (opsional)" />
+                    <flux:error name="comment" />
+                </div>
+
+                <div class="flex gap-2">
+                    <flux:spacer />
+
+                    <flux:modal.close>
+                        <flux:button variant="ghost">Batal</flux:button>
+                    </flux:modal.close>
+
+                    <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="submitReview">
+                        Kirim ulasan
+                    </flux:button>
+                </div>
+            </form>
+        </flux:modal>
+    @endif
+</div>

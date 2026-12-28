@@ -97,20 +97,27 @@ new #[Layout('layouts.admin')] #[Title('Langganan Email')] class extends Compone
     }
 }; ?>
 
-<section class="w-full">
+<section class="w-full max-lg:[&_:has(.admin-sticky-filter)]:overflow-clip!">
     <x-admin.panel flush>
-        <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
-            <div class="sm:w-72">
-                <flux:input
-                    wire:model.live.debounce.300ms="search"
-                    icon="magnifying-glass"
-                    placeholder="Cari email..."
-                />
+        {{-- Filter. HP: cari + unduh menempel di bawah header, jumlah ikut bergulir. sm ke atas: satu baris seperti semula. --}}
+        <div class="max-sm:contents sm:flex sm:flex-wrap sm:items-center sm:gap-3 sm:border-b sm:border-zinc-200 sm:p-4 sm:dark:border-zinc-700">
+            <div class="admin-sticky-filter flex items-center gap-2 border-b border-zinc-200 bg-white p-3 max-lg:sticky max-lg:top-[4.25rem] max-lg:z-[3] sm:contents dark:border-zinc-700 dark:bg-zinc-900">
+                <div class="min-w-0 flex-1 sm:w-72 sm:flex-none">
+                    <flux:input
+                        wire:model.live.debounce.300ms="search"
+                        icon="magnifying-glass"
+                        placeholder="Cari email..."
+                    />
+                </div>
+
+                <flux:button class="shrink-0 sm:order-last" icon="arrow-down-tray" wire:click="export" aria-label="Unduh CSV">
+                    <span class="hidden sm:inline">Unduh CSV</span>
+                </flux:button>
             </div>
 
-            <flux:text class="sm:ms-auto">{{ $this->subscribers->total() }} pelanggan</flux:text>
-
-            <flux:button icon="arrow-down-tray" wire:click="export">Unduh CSV</flux:button>
+            <div class="border-b border-zinc-200 p-3 sm:contents dark:border-zinc-700">
+                <flux:text class="sm:ms-auto">{{ $this->subscribers->total() }} pelanggan</flux:text>
+            </div>
         </div>
 
         <div class="overflow-x-auto">
@@ -131,7 +138,7 @@ new #[Layout('layouts.admin')] #[Title('Langganan Email')] class extends Compone
                             </td>
                             <td class="px-5 py-3">
                                 <div class="flex justify-end">
-                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $subscriber->id }})">Hapus</flux:button>
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $subscriber->id }})" title="Hapus" aria-label="Hapus" />
                                 </div>
                             </td>
                         </tr>

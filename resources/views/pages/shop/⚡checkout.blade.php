@@ -2,11 +2,16 @@
 
 use App\Actions\Orders\PlaceOrder;
 use App\Concerns\AddressValidationRules;
+use App\Exceptions\ReferralException;
 use App\Exceptions\VoucherException;
 use App\Models\Address;
+use App\Models\AffiliateProfile;
 use App\Models\Voucher;
 use App\Services\CartService;
+use App\Services\ReferralService;
 use App\Services\VoucherService;
+use App\Support\ReferralLink;
+use App\Support\StoreSettings;
 use Flux\Flux;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -38,6 +43,13 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
     #[Locked]
     public string $voucherCode = '';
 
+    /** Isi kolom kode referral yang sedang diketik. */
+    public string $referralInput = '';
+
+    /** Kode referral yang sudah dipakai; divalidasi ulang di server setiap render dan saat memesan. */
+    #[Locked]
+    public string $referralCode = '';
+
     public function mount(): void
     {
         if ($this->items->isEmpty()) {
@@ -63,6 +75,30 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
         } else {
             $this->recipient_name = $user->name;
         }
+
+        // TAUTAN REFERRAL: hapus baris ini dan method applyReferralFromLink() bila fitur tautan tidak dipakai.
+        $this->applyReferralFromLink();
+    }
+
+    /**
+     * TAUTAN REFERRAL: pakai kode dari tautan (?ref=) yang tersimpan di cookie.
+     * Diam-diam: kode yang tidak berlaku (atau milik pembeli sendiri) diabaikan tanpa pesan.
+     */
+    private function applyReferralFromLink(): void
+    {
+        $code = ReferralLink::normalize(request()->cookie(ReferralLink::COOKIE));
+
+        if ($code === null) {
+            return;
+        }
+
+        try {
+            app(ReferralService::class)->resolve($code, Auth::user());
+        } catch (ReferralException) {
+            return;
+        }
+
+        $this->referralCode = $code;
     }
 
     #[Computed]
@@ -76,6 +112,21 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
     public function subtotal(): int
     {
         return (int) $this->items->sum(fn ($item) => $item->subtotal());
+    }
+
+    /**
+     * Nilai barang per toko (kunci 0 = toko admin), sama dengan pengelompokan saat memesan.
+     *
+     * @return array<int, int>
+     */
+    #[Computed]
+    public function groupSubtotals(): array
+    {
+        return $this->items
+            ->groupBy(fn ($item) => $item->product->seller_profile_id ?? 0)
+            ->map(fn ($group) => (int) $group->sum(fn ($item) => $item->subtotal()))
+            ->sortKeys()
+            ->all();
     }
 
     /** Voucher yang sedang dipakai, atau null bila belum ada atau sudah tidak berlaku. */
@@ -99,10 +150,44 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
         return $this->activeVoucher?->discountFor($this->subtotal) ?? 0;
     }
 
+    /** Affiliate pemilik kode referral yang sedang dipakai, atau null bila belum ada atau sudah tidak berlaku. */
+    #[Computed]
+    public function activeAffiliate(): ?AffiliateProfile
+    {
+        if ($this->referralCode === '') {
+            return null;
+        }
+
+        try {
+            return app(ReferralService::class)->resolve($this->referralCode, Auth::user());
+        } catch (ReferralException) {
+            return null;
+        }
+    }
+
+    /** Total diskon referral dari semua pesanan, dihitung persis seperti saat memesan. */
+    #[Computed]
+    public function referralDiscount(): int
+    {
+        if ($this->activeAffiliate === null) {
+            return 0;
+        }
+
+        $allocated = $this->activeVoucher
+            ? PlaceOrder::allocateDiscount($this->groupSubtotals, $this->discount)
+            : array_fill_keys(array_keys($this->groupSubtotals), 0);
+
+        return array_sum(PlaceOrder::referralDiscounts(
+            $this->groupSubtotals,
+            $allocated,
+            StoreSettings::referralDiscountRate(),
+        ));
+    }
+
     #[Computed]
     public function total(): int
     {
-        return $this->subtotal - $this->discount;
+        return $this->subtotal - $this->discount - $this->referralDiscount;
     }
 
     #[Computed]
@@ -133,7 +218,7 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
 
         $this->voucherCode = $code;
         $this->voucherInput = '';
-        unset($this->activeVoucher, $this->discount, $this->total);
+        unset($this->activeVoucher, $this->discount, $this->referralDiscount, $this->total);
 
         Flux::toast(variant: 'success', text: 'Voucher dipakai.');
     }
@@ -141,7 +226,34 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
     public function removeVoucher(): void
     {
         $this->voucherCode = '';
-        unset($this->activeVoucher, $this->discount, $this->total);
+        unset($this->activeVoucher, $this->discount, $this->referralDiscount, $this->total);
+    }
+
+    public function applyReferral(): void
+    {
+        $this->resetErrorBag('referralInput');
+
+        $code = AffiliateProfile::normalizeCode($this->referralInput);
+
+        try {
+            app(ReferralService::class)->resolve($code, Auth::user());
+        } catch (ReferralException $e) {
+            $this->addError('referralInput', $e->getMessage());
+
+            return;
+        }
+
+        $this->referralCode = $code;
+        $this->referralInput = '';
+        unset($this->activeAffiliate, $this->referralDiscount, $this->total);
+
+        Flux::toast(variant: 'success', text: 'Kode referral dipakai.');
+    }
+
+    public function removeReferral(): void
+    {
+        $this->referralCode = '';
+        unset($this->activeAffiliate, $this->referralDiscount, $this->total);
     }
 
     public function updatedSelectedAddressId(string $value): void
@@ -186,6 +298,19 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
     public function placeOrder(): void
     {
         $validated = $this->validate();
+
+        // Kode referral yang tadinya berlaku tapi sudah tidak berlaku: jangan diam-diam memesan tanpa diskon.
+        if ($this->referralCode !== '' && $this->activeAffiliate === null) {
+            $this->referralCode = '';
+            unset($this->activeAffiliate, $this->referralDiscount, $this->total);
+
+            $message = 'Kode referral sudah tidak berlaku. Total pesananmu diperbarui, periksa lagi sebelum memesan.';
+            $this->addError('referralInput', $message);
+            Flux::toast(variant: 'danger', text: $message);
+
+            return;
+        }
+
         $user = Auth::user();
 
         try {
@@ -197,12 +322,20 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
                 'province' => trim($validated['province']),
                 'postal_code' => $validated['postal_code'],
                 'notes' => trim($validated['notes'] ?? '') ?: null,
-            ], $this->activeVoucher?->code);
+            ], $this->activeVoucher?->code, $this->activeAffiliate?->code);
         } catch (VoucherException $e) {
             // Voucher gagal di detik terakhir (misalnya kuota baru habis): tetap di checkout.
             $this->voucherCode = '';
-            unset($this->activeVoucher, $this->discount, $this->total);
+            unset($this->activeVoucher, $this->discount, $this->referralDiscount, $this->total);
             $this->addError('voucherInput', $e->getMessage());
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        } catch (ReferralException $e) {
+            // Kode referral gagal di detik terakhir (misalnya affiliate baru ditangguhkan): tetap di checkout.
+            $this->referralCode = '';
+            unset($this->activeAffiliate, $this->referralDiscount, $this->total);
+            $this->addError('referralInput', $e->getMessage());
             Flux::toast(variant: 'danger', text: $e->getMessage());
 
             return;
@@ -394,6 +527,50 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
                             <flux:error name="voucherInput" />
                         </div>
                     @endif
+                </div>
+
+                {{-- Kode referral --}}
+                <div class="mt-4 space-y-3 border-t border-blue-200/70 pt-4 text-sm dark:border-zinc-600">
+                    @if ($this->activeAffiliate)
+                        <div class="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 dark:bg-zinc-700">
+                            <div class="min-w-0">
+                                <div class="font-semibold text-blue-950 dark:text-white">{{ $this->activeAffiliate->code }}</div>
+                                <div class="text-xs text-blue-900/60 dark:text-zinc-400">Kode referral dipakai</div>
+                            </div>
+                            <button type="button" wire:click="removeReferral" class="text-xs font-medium text-red-600 hover:underline">Hapus</button>
+                        </div>
+
+                        @if ($this->referralDiscount > 0)
+                            <div class="flex justify-between">
+                                <span class="text-blue-900/70 dark:text-zinc-400">Diskon referral ({{ \App\Support\StoreSettings::formatPercent(\App\Support\StoreSettings::referralDiscountRate()) }}%)</span>
+                                <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($this->referralDiscount) }}</span>
+                            </div>
+                        @endif
+                    @else
+                        {{-- KODE MANUAL (mulai): hapus sampai "selesai" bila client hanya mau tautan --}}
+                        <div class="flex items-start gap-2">
+                            <div class="min-w-0 flex-1">
+                                <flux:input
+                                    wire:model="referralInput"
+                                    wire:keydown.enter.prevent="applyReferral"
+                                    type="text"
+                                    placeholder="Kode referral (opsional)"
+                                    autocomplete="off"
+                                    class="uppercase"
+                                />
+                            </div>
+                            <button
+                                type="button"
+                                wire:click="applyReferral"
+                                wire:loading.attr="disabled"
+                                wire:target="applyReferral"
+                                class="rounded-full bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                            >Pakai</button>
+                        </div>
+                        {{-- KODE MANUAL (selesai) --}}
+                    @endif
+
+                    <flux:error name="referralInput" />
                 </div>
 
                 <div class="mt-4 flex items-baseline justify-between border-t border-blue-200/70 pt-4 dark:border-zinc-600">

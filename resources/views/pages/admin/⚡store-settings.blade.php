@@ -18,6 +18,12 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
 
     public ?TemporaryUploadedFile $logo = null;
 
+    public string $commissionRate = '0';
+
+    public string $referralDiscountRate = '0';
+
+    public string $affiliatePointRate = '0';
+
     public bool $promoEnabled = true;
 
     public string $promoText = '';
@@ -38,6 +44,10 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
     {
         $this->name = StoreSettings::name();
 
+        $this->commissionRate = StoreSettings::formatPercent(StoreSettings::commissionRate(), '.');
+        $this->referralDiscountRate = StoreSettings::formatPercent(StoreSettings::referralDiscountRate(), '.');
+        $this->affiliatePointRate = StoreSettings::formatPercent(StoreSettings::affiliatePointRate(), '.');
+
         $this->promoEnabled = StoreSettings::promoEnabled();
         $this->promoText = StoreSettings::promoText();
         $this->promoLink = StoreSettings::get('promo_link') ?? '';
@@ -57,6 +67,9 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         return [
             'name' => ['required', 'string', 'min:2', 'max:60'],
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+            'commissionRate' => ['nullable', 'numeric', 'min:0', 'max:50', 'decimal:0,2'],
+            'referralDiscountRate' => ['nullable', 'numeric', 'min:0', 'max:20', 'decimal:0,2'],
+            'affiliatePointRate' => ['nullable', 'numeric', 'min:0', 'max:50', 'decimal:0,2'],
             'promoEnabled' => ['boolean'],
             'promoText' => [Rule::requiredIf(fn () => $this->promoEnabled), 'nullable', 'string', 'max:150'],
             // Hanya http/https, supaya tautan berbahaya seperti javascript: ditolak.
@@ -77,6 +90,9 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         return [
             'name' => 'nama toko',
             'logo' => 'logo',
+            'commissionRate' => 'komisi',
+            'referralDiscountRate' => 'diskon referral',
+            'affiliatePointRate' => 'poin affiliate',
             'promoText' => 'teks promo',
             'promoLink' => 'tautan promo',
             'footerAbout' => 'deskripsi toko',
@@ -95,6 +111,12 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         return [
             'footerPhone.regex' => 'Telepon hanya boleh berisi angka, spasi, +, -, dan tanda kurung.',
             'promoLink.url' => 'Tautan promo harus diawali http:// atau https://.',
+            'commissionRate.decimal' => 'Komisi maksimal dua angka di belakang koma.',
+            'commissionRate.max' => 'Komisi maksimal 50%.',
+            'referralDiscountRate.decimal' => 'Diskon referral maksimal dua angka di belakang koma.',
+            'referralDiscountRate.max' => 'Diskon referral maksimal 20%.',
+            'affiliatePointRate.decimal' => 'Poin affiliate maksimal dua angka di belakang koma.',
+            'affiliatePointRate.max' => 'Poin affiliate maksimal 50%.',
         ];
     }
 
@@ -109,8 +131,25 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         $this->validateOnly('logo');
     }
 
+    /**
+     * Persentase boleh diketik dengan koma (2,5); disimpan sebagai titik.
+     */
+    private function normalizeRate(string $value): string
+    {
+        return str_replace(',', '.', trim($value));
+    }
+
+    private function storeRate(string $value): string
+    {
+        return $value === '' ? '0' : (string) (float) $value;
+    }
+
     public function save(): void
     {
+        $this->commissionRate = $this->normalizeRate($this->commissionRate);
+        $this->referralDiscountRate = $this->normalizeRate($this->referralDiscountRate);
+        $this->affiliatePointRate = $this->normalizeRate($this->affiliatePointRate);
+
         $this->validate();
 
         $path = StoreSettings::logoPath();
@@ -136,6 +175,9 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         StoreSettings::put([
             'store_name' => trim($this->name),
             'store_logo' => $path,
+            'commission_rate' => $this->storeRate($this->commissionRate),
+            'referral_discount_rate' => $this->storeRate($this->referralDiscountRate),
+            'affiliate_point_rate' => $this->storeRate($this->affiliatePointRate),
             'promo_enabled' => $this->promoEnabled ? '1' : '0',
             'promo_text' => $clean($this->promoText),
             'promo_link' => $clean($this->promoLink),
@@ -232,6 +274,60 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
 
                         <span class="text-xl font-bold tracking-tight text-blue-800 dark:text-blue-400">{{ filled($name) ? $name : '...' }}</span>
                     </div>
+                </div>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Komisi penjual" description="Potongan untuk toko dari setiap pesanan penjual yang sudah Selesai. Pesanan toko sendiri tidak dikenai komisi.">
+            <div class="mt-5 space-y-3">
+                <flux:input
+                    wire:model="commissionRate"
+                    label="Persentase komisi (%)"
+                    type="text"
+                    inputmode="decimal"
+                    placeholder="0"
+                    class:input="max-w-40"
+                />
+
+                <p class="text-xs text-blue-900/60 dark:text-zinc-400">
+                    Isi 0 untuk tanpa komisi, maksimal 50, boleh dua angka di belakang koma (misalnya 2,5).
+                    Dihitung dari total pesanan setelah voucher. Perubahan hanya berlaku untuk pesanan yang selesai sesudahnya;
+                    pesanan yang sudah selesai tetap memakai persentase saat itu.
+                </p>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Affiliate" description="Kode referral buatan affiliate: pembeli yang memakainya mendapat diskon, dan affiliate mendapat poin.">
+            <div class="mt-5 space-y-5">
+                <div class="space-y-2">
+                    <flux:input
+                        wire:model="referralDiscountRate"
+                        label="Diskon untuk pembeli (%)"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="0"
+                        class:input="max-w-40"
+                    />
+
+                    <p class="text-xs text-blue-900/60 dark:text-zinc-400">
+                        Dipotong dari total pesanan setelah voucher. Maksimal 20, isi 0 bila pembeli tidak perlu mendapat diskon.
+                        Diskon ditanggung toko yang menjual barangnya, seperti voucher.
+                    </p>
+                </div>
+
+                <div class="space-y-2">
+                    <flux:input
+                        wire:model="affiliatePointRate"
+                        label="Poin untuk affiliate (% dari total pesanan)"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="0"
+                        class:input="max-w-40"
+                    />
+
+                    <p class="text-xs text-blue-900/60 dark:text-zinc-400">
+                        Maksimal 50. Poin masuk saat pesanan Selesai, 1 poin setara Rp 1. Pesanan yang sudah selesai tetap memakai persentase saat itu.
+                    </p>
                 </div>
             </div>
         </x-admin.panel>

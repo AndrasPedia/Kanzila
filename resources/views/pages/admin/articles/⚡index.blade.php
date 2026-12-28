@@ -93,28 +93,40 @@ new #[Layout('layouts.admin')] #[Title('Artikel')] class extends Component {
     }
 }; ?>
 
-<section class="w-full">
+<section class="w-full max-lg:[&_:has(.admin-sticky-filter)]:overflow-clip!">
     <x-admin.panel flush>
-        <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
-            <div class="sm:w-72">
-                <flux:input
-                    wire:model.live.debounce.300ms="search"
-                    icon="magnifying-glass"
-                    placeholder="Cari judul artikel..."
-                />
+        {{-- Filter. HP: cari + tambah menempel di bawah header, sisanya ikut bergulir. sm ke atas: satu baris seperti semula. --}}
+        <div class="max-sm:contents sm:flex sm:flex-wrap sm:items-center sm:gap-3 sm:border-b sm:border-zinc-200 sm:p-4 sm:dark:border-zinc-700">
+            <div class="admin-sticky-filter flex items-center gap-2 border-b border-zinc-200 bg-white p-3 max-lg:sticky max-lg:top-[4.25rem] max-lg:z-[3] sm:contents dark:border-zinc-700 dark:bg-zinc-900">
+                <div class="min-w-0 flex-1 sm:w-72 sm:flex-none">
+                    <flux:input
+                        wire:model.live.debounce.300ms="search"
+                        icon="magnifying-glass"
+                        placeholder="Cari judul artikel..."
+                    />
+                </div>
+
+                <flux:button
+                    class="shrink-0 sm:order-last"
+                    variant="primary"
+                    icon="plus"
+                    :href="route('admin.articles.create')"
+                    wire:navigate
+                    aria-label="Tambah Artikel"
+                >
+                    <span class="hidden sm:inline">Tambah Artikel</span>
+                </flux:button>
             </div>
 
-            <x-admin.select wire:model.live="status" class="sm:w-auto">
-                <option value="">Semua status</option>
-                <option value="published">Terbit</option>
-                <option value="draft">Draf</option>
-            </x-admin.select>
+            <div class="flex flex-col gap-3 border-b border-zinc-200 p-3 sm:contents dark:border-zinc-700">
+                <x-admin.select wire:model.live="status" class="sm:w-auto">
+                    <option value="">Semua status</option>
+                    <option value="published">Terbit</option>
+                    <option value="draft">Draf</option>
+                </x-admin.select>
 
-            <flux:text class="sm:ms-auto">{{ $this->articles->total() }} artikel</flux:text>
-
-            <flux:button variant="primary" icon="plus" :href="route('admin.articles.create')" wire:navigate>
-                Tambah Artikel
-            </flux:button>
+                <flux:text class="sm:ms-auto">{{ $this->articles->total() }} artikel</flux:text>
+            </div>
         </div>
 
         <div class="overflow-x-auto">
@@ -164,11 +176,15 @@ new #[Layout('layouts.admin')] #[Title('Artikel')] class extends Component {
                             </td>
                             <td class="px-5 py-3">
                                 <div class="flex justify-end gap-2">
-                                    <flux:button size="sm" wire:click="toggle({{ $article->id }})">
-                                        {{ $article->is_published ? 'Jadikan draf' : 'Terbitkan' }}
-                                    </flux:button>
-                                    <flux:button size="sm" icon="pencil-square" :href="route('admin.articles.edit', $article)" wire:navigate>Edit</flux:button>
-                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $article->id }})">Hapus</flux:button>
+                                    <flux:button
+                                        size="sm"
+                                        :icon="$article->is_published ? 'eye-slash' : 'eye'"
+                                        wire:click="toggle({{ $article->id }})"
+                                        :title="$article->is_published ? 'Jadikan draf' : 'Terbitkan'"
+                                        :aria-label="$article->is_published ? 'Jadikan draf' : 'Terbitkan'"
+                                    />
+                                    <flux:button size="sm" icon="pencil-square" :href="route('admin.articles.edit', $article)" wire:navigate title="Edit" aria-label="Edit" />
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $article->id }})" title="Hapus" aria-label="Hapus" />
                                 </div>
                             </td>
                         </tr>
@@ -203,7 +219,7 @@ new #[Layout('layouts.admin')] #[Title('Artikel')] class extends Component {
                 </flux:modal.close>
 
                 <flux:button variant="danger" wire:click="delete">Ya, Hapus</flux:button>
-            </div>
+            </div>  
         </div>
     </flux:modal>
 </section>

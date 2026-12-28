@@ -166,46 +166,61 @@ new #[Layout('layouts.admin')] #[Title('Produk')] class extends Component {
     }
 }; ?>
 
-<section class="w-full">
+<section class="w-full max-lg:[&_:has(.admin-sticky-filter)]:overflow-clip!">
     <x-admin.panel flush>
-        <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:flex-wrap sm:items-center dark:border-zinc-700">
-            <div class="sm:w-72">
-                <flux:input
-                    wire:model.live.debounce.300ms="search"
-                    icon="magnifying-glass"
-                    placeholder="Cari nama produk..."
-                />
+        {{-- Filter. HP: dipecah jadi dua blok (wadah luar "contents"); blok pertama (cari + tambah) menempel di bawah header.
+             sm ke atas: kembali jadi satu baris seperti semula. --}}
+        <div class="max-sm:contents sm:flex sm:flex-wrap sm:items-center sm:gap-3 sm:border-b sm:border-zinc-200 sm:p-4 sm:dark:border-zinc-700">
+            {{-- Cari + Tambah Produk --}}
+            <div class="admin-sticky-filter flex items-center gap-2 border-b border-zinc-200 bg-white p-3 max-lg:sticky max-lg:top-[4.25rem] max-lg:z-[3] sm:contents dark:border-zinc-700 dark:bg-zinc-900">
+                <div class="min-w-0 flex-1 sm:w-72 sm:flex-none">
+                    <flux:input
+                        wire:model.live.debounce.300ms="search"
+                        icon="magnifying-glass"
+                        placeholder="Cari nama produk..."
+                    />
+                </div>
+
+                <flux:button
+                    class="shrink-0 sm:order-last"
+                    variant="primary"
+                    icon="plus"
+                    :href="route('admin.products.create')"
+                    wire:navigate
+                    aria-label="Tambah Produk"
+                >
+                    <span class="hidden sm:inline">Tambah Produk</span>
+                </flux:button>
             </div>
 
-            <x-admin.select wire:model.live="category" class="sm:w-auto">
-                <option value="">Semua kategori</option>
-                @foreach ($this->categories as $option)
-                    <option value="{{ $option->id }}">{{ $option->name }}</option>
-                @endforeach
-            </x-admin.select>
+            {{-- Filter kategori, persetujuan, jumlah (ikut bergulir) --}}
+            <div class="flex flex-col gap-3 border-b border-zinc-200 p-3 sm:contents dark:border-zinc-700">
+                <x-admin.select wire:model.live="category" class="sm:w-auto">
+                    <option value="">Semua kategori</option>
+                    @foreach ($this->categories as $option)
+                        <option value="{{ $option->id }}">{{ $option->name }}</option>
+                    @endforeach
+                </x-admin.select>
 
-            <x-admin.select wire:model.live="approval" class="sm:w-auto">
-                <option value="">Semua persetujuan</option>
-                @foreach (\App\Enums\ApprovalStatus::cases() as $case)
-                    <option value="{{ $case->value }}">{{ $case->label() }}</option>
-                @endforeach
-            </x-admin.select>
+                <x-admin.select wire:model.live="approval" class="sm:w-auto">
+                    <option value="">Semua persetujuan</option>
+                    @foreach (\App\Enums\ApprovalStatus::cases() as $case)
+                        <option value="{{ $case->value }}">{{ $case->label() }}</option>
+                    @endforeach
+                </x-admin.select>
 
-            @if ($this->pendingCount > 0)
-                <button
-                    type="button"
-                    wire:click="$set('approval', 'pending')"
-                    class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-200"
-                >
-                    {{ $this->pendingCount }} menunggu persetujuan
-                </button>
-            @endif
+                @if ($this->pendingCount > 0)
+                    <button
+                        type="button"
+                        wire:click="$set('approval', 'pending')"
+                        class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-200"
+                    >
+                        {{ $this->pendingCount }} menunggu persetujuan
+                    </button>
+                @endif
 
-            <flux:text class="sm:ms-auto">{{ $this->products->total() }} produk</flux:text>
-
-            <flux:button variant="primary" icon="plus" :href="route('admin.products.create')" wire:navigate>
-                Tambah Produk
-            </flux:button>
+                <flux:text class="sm:ms-auto">{{ $this->products->total() }} produk</flux:text>
+            </div>
         </div>
 
         <div class="overflow-x-auto">
@@ -273,26 +288,22 @@ new #[Layout('layouts.admin')] #[Title('Produk')] class extends Component {
                                     <div class="mt-1 max-w-[14rem] text-xs text-zinc-500">{{ $product->approval_note }}</div>
                                 @endif
                             </td>
-                            <td class="px-5 py-3">
+                                                        <td class="px-5 py-3">
                                 <div class="flex justify-end gap-2">
                                     @if ($product->seller_profile_id !== null)
                                         @if ($product->approval_status !== \App\Enums\ApprovalStatus::Approved)
-                                            <flux:button size="sm" variant="primary" wire:click="approve({{ $product->id }})">Setujui</flux:button>
+                                            <flux:button size="sm" variant="primary" icon="check" wire:click="approve({{ $product->id }})" title="Setujui" aria-label="Setujui" />
                                         @endif
 
                                         @if ($product->approval_status === \App\Enums\ApprovalStatus::Pending)
-                                            <flux:button size="sm" wire:click="openReject({{ $product->id }})">Tolak</flux:button>
+                                            <flux:button size="sm" icon="x-mark" wire:click="openReject({{ $product->id }})" title="Tolak" aria-label="Tolak" />
                                         @elseif ($product->approval_status === \App\Enums\ApprovalStatus::Approved)
-                                            <flux:button size="sm" wire:click="openReject({{ $product->id }})">Tarik</flux:button>
+                                            <flux:button size="sm" icon="arrow-uturn-left" wire:click="openReject({{ $product->id }})" title="Tarik" aria-label="Tarik" />
                                         @endif
                                     @endif
 
-                                    <flux:button size="sm" icon="pencil-square" :href="route('admin.products.edit', $product)" wire:navigate>
-                                        Edit
-                                    </flux:button>
-                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $product->id }})">
-                                        Hapus
-                                    </flux:button>
+                                    <flux:button size="sm" icon="pencil-square" :href="route('admin.products.edit', $product)" wire:navigate title="Edit" aria-label="Edit" />
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $product->id }})" title="Hapus" aria-label="Hapus" />
                                 </div>
                             </td>
                         </tr>

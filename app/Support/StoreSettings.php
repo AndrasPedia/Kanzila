@@ -81,6 +81,38 @@ final class StoreSettings
     }
 
     /**
+     * Persentase komisi untuk pesanan toko penjual yang selesai (0 = tanpa komisi).
+     */
+    public static function commissionRate(): float
+    {
+        return max(0.0, (float) (self::get('commission_rate') ?? 0));
+    }
+
+    /**
+     * Angka persen tanpa nol di belakang: 10 -> "10", 2.5 -> "2,5".
+     */
+    public static function formatPercent(float $value, string $decimal = ','): string
+    {
+        return rtrim(rtrim(number_format($value, 2, $decimal, ''), '0'), $decimal);
+    }
+
+    /**
+     * Diskon (persen) untuk pembeli yang memakai kode referral.
+     */
+    public static function referralDiscountRate(): float
+    {
+        return max(0.0, (float) (self::get('referral_discount_rate') ?? 0));
+    }
+
+    /**
+     * Poin affiliate (persen dari total pesanan) saat pesanan yang memakai kodenya selesai.
+     */
+    public static function affiliatePointRate(): float
+    {
+        return max(0.0, (float) (self::get('affiliate_point_rate') ?? 0));
+    }
+
+    /**
      * @param  array<string, string|null>  $values
      */
     public static function put(array $values): void

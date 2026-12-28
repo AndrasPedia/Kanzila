@@ -3,12 +3,15 @@
 namespace App\Actions\Orders;
 
 use App\Enums\OrderStatus;
+use App\Exceptions\ReferralException;
 use App\Exceptions\VoucherException;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Voucher;
+use App\Services\ReferralService;
 use App\Services\VoucherService;
+use App\Support\StoreSettings;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -24,11 +27,12 @@ class PlaceOrder
      * @param  array{recipient_name: string, phone: string, shipping_address: string, city: string, province: string, postal_code: string, notes: ?string}  $shipping
      *
      * @throws VoucherException jika kode voucher tidak bisa dipakai
+     * @throws ReferralException jika kode referral tidak bisa dipakai
      * @throws InvalidArgumentException jika keranjang kosong, produk tidak tersedia, atau stok kurang
      */
-    public function handle(User $user, array $shipping, ?string $voucherCode = null): Order
+    public function handle(User $user, array $shipping, ?string $voucherCode = null, ?string $referralCode = null): Order
     {
-        return DB::transaction(function () use ($user, $shipping, $voucherCode): Order {
+        return DB::transaction(function () use ($user, $shipping, $voucherCode, $referralCode): Order {
             $cart = $user->cart()->first();
             $cartItems = $cart?->items()->with('product')->orderBy('product_id')->get();
 
@@ -104,6 +108,15 @@ class PlaceOrder
                 }
             }
 
+            // Kode referral: diskon dihitung dari nilai tiap pesanan setelah voucher.
+            $affiliate = filled($referralCode)
+                ? app(ReferralService::class)->resolve((string) $referralCode, $user)
+                : null;
+
+            $referralDiscounts = $affiliate === null
+                ? array_fill_keys(array_keys($groupSubtotals), 0)
+                : self::referralDiscounts($groupSubtotals, $allocated, StoreSettings::referralDiscountRate());
+
             $checkoutRef = (string) Str::uuid();
 
             /** @var list<Order> $orders */
@@ -111,6 +124,7 @@ class PlaceOrder
 
             foreach ($grouped as $sellerKey => $groupLines) {
                 $discount = $allocated[$sellerKey] ?? 0;
+                $referralDiscount = $referralDiscounts[$sellerKey] ?? 0;
                 $usesVoucher = $voucher !== null && $discount > 0;
 
                 $order = $user->orders()->create([
@@ -118,11 +132,14 @@ class PlaceOrder
                     'order_number' => $this->generateOrderNumber(),
                     'checkout_ref' => $checkoutRef,
                     'seller_profile_id' => $sellerKey === 0 ? null : $sellerKey,
+                    'affiliate_profile_id' => $affiliate?->id,
                     'status' => OrderStatus::Pending,
                     'voucher_id' => $usesVoucher ? $voucher->id : null,
                     'voucher_code' => $usesVoucher ? $voucher->code : null,
+                    'referral_code' => $affiliate?->code,
                     'discount_amount' => $discount,
-                    'total_amount' => $groupSubtotals[$sellerKey] - $discount,
+                    'referral_discount' => $referralDiscount,
+                    'total_amount' => $groupSubtotals[$sellerKey] - $discount - $referralDiscount,
                 ]);
 
                 $order->statusHistories()->create([
@@ -180,6 +197,28 @@ class PlaceOrder
         }
 
         return $allocated;
+    }
+
+    /**
+     * Diskon referral per pesanan: persen dari nilai pesanan setelah voucher, dibulatkan ke bawah,
+     * dan pesanan tetap membayar minimal Rp 1. Dipakai juga oleh halaman checkout agar angkanya sama.
+     *
+     * @param  array<int, int>  $subtotals  nilai barang per pesanan
+     * @param  array<int, int>  $voucherDiscounts  potongan voucher per pesanan
+     * @return array<int, int>
+     */
+    public static function referralDiscounts(array $subtotals, array $voucherDiscounts, float $rate): array
+    {
+        $basisPoints = (int) round($rate * 100);
+        $discounts = [];
+
+        foreach ($subtotals as $key => $subtotal) {
+            $base = $subtotal - ($voucherDiscounts[$key] ?? 0);
+
+            $discounts[$key] = max(0, min(intdiv($base * $basisPoints, 10000), $base - 1));
+        }
+
+        return $discounts;
     }
 
     private function generateOrderNumber(): string

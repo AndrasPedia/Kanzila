@@ -144,10 +144,26 @@ new #[Layout('layouts.seller')] #[Title('Detail Pesanan')] class extends Compone
                                     <td class="px-5 py-2 text-end whitespace-nowrap text-green-600">-{{ \App\Support\Rupiah::format($order->discount_amount) }}</td>
                                 </tr>
                             @endif
+                            @if ($order->referral_discount > 0)
+                                <tr>
+                                    <td colspan="3" class="px-5 py-2 text-end text-blue-900/70 dark:text-zinc-400">Kode referral {{ $order->referral_code }}</td>
+                                    <td class="px-5 py-2 text-end whitespace-nowrap text-green-600">-{{ \App\Support\Rupiah::format($order->referral_discount) }}</td>
+                                </tr>
+                            @endif
                             <tr>
                                 <td colspan="3" class="px-5 py-3 text-end font-semibold text-blue-950 dark:text-white">Total</td>
                                 <td class="px-5 py-3 text-end whitespace-nowrap font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($order->total_amount) }}</td>
                             </tr>
+                            @if ($order->commission_amount !== null)
+                                <tr>
+                                    <td colspan="3" class="px-5 py-2 text-end text-blue-900/70 dark:text-zinc-400">Komisi toko ({{ $order->commissionLabel() }}%)</td>
+                                    <td class="px-5 py-2 text-end whitespace-nowrap text-red-600">-{{ \App\Support\Rupiah::format($order->commission_amount) }}</td>
+                                </tr>
+                                <tr>
+                                    <td colspan="3" class="px-5 py-3 text-end font-semibold text-blue-950 dark:text-white">Diterima penjual</td>
+                                    <td class="px-5 py-3 text-end whitespace-nowrap font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format((int) $order->sellerNet()) }}</td>
+                                </tr>
+                            @endif
                         </tfoot>
                     </table>
                 </div>

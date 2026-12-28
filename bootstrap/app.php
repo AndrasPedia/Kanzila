@@ -1,6 +1,8 @@
 <?php
 
+use App\Http\Middleware\CaptureReferralLink;
 use App\Http\Middleware\EnsureUserHasRole;
+use App\Http\Middleware\EnsureUserIsAffiliate;
 use App\Http\Middleware\EnsureUserIsSeller;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -14,9 +16,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->web(append: [CaptureReferralLink::class]);
         $middleware->alias([
             'role' => EnsureUserHasRole::class,
             'seller' => EnsureUserIsSeller::class,
+            'affiliate' => EnsureUserIsAffiliate::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

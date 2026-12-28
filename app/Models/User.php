@@ -104,6 +104,22 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     }
 
     /**
+     * Affiliate = pelanggan yang pengajuannya disetujui admin (dan tidak sedang ditangguhkan).
+     */
+    public function isAffiliate(): bool
+    {
+        return $this->role === UserRole::User && $this->affiliateProfile?->isApproved() === true;
+    }
+
+    /**
+     * @return HasOne<AffiliateProfile, $this>
+     */
+    public function affiliateProfile(): HasOne
+    {
+        return $this->hasOne(AffiliateProfile::class);
+    }
+
+    /**
      * @return HasMany<Address, $this>
      */
     public function addresses(): HasMany

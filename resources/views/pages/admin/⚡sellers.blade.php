@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Services\SellerService;
+use App\Support\StoreSettings;
 use Flux\Flux;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Livewire\Attributes\Computed;
@@ -66,10 +67,10 @@ new #[Layout('layouts.admin')] #[Title('Penjual')] class extends Component {
     }
 
     /**
-     * Jumlah produk, jumlah pesanan (tanpa yang dibatalkan), dan penjualan (pesanan Selesai)
-     * untuk toko-toko yang tampil di halaman ini.
+     * Jumlah produk, jumlah pesanan (tanpa yang dibatalkan), penjualan (pesanan Selesai)
+     * dan komisi yang sudah ditetapkan untuk toko-toko yang tampil di halaman ini.
      *
-     * @return array{products: array<int, int>, orders: array<int, int>, sales: array<int, int>}
+     * @return array{products: array<int, int>, orders: array<int, int>, sales: array<int, int>, commission: array<int, int>}
      */
     #[Computed]
     public function stats(): array
@@ -95,15 +96,27 @@ new #[Layout('layouts.admin')] #[Title('Penjual')] class extends Component {
             ->whereIn('seller_profile_id', $ids)
             ->where('status', OrderStatus::Completed->value)
             ->toBase()
-            ->selectRaw('seller_profile_id, sum(total_amount) as total')
+            ->selectRaw('seller_profile_id, sum(total_amount) as total, sum(commission_amount) as commission')
             ->groupBy('seller_profile_id')
-            ->pluck('total', 'seller_profile_id');
+            ->get();
 
         return [
             'products' => $products->map(fn ($value) => (int) $value)->all(),
             'orders' => $orders->map(fn ($value) => (int) $value)->all(),
-            'sales' => $sales->map(fn ($value) => (int) $value)->all(),
+            'sales' => $sales->pluck('total', 'seller_profile_id')->map(fn ($value) => (int) $value)->all(),
+            'commission' => $sales->pluck('commission', 'seller_profile_id')->map(fn ($value) => (int) $value)->all(),
         ];
+    }
+
+    /**
+     * Seluruh komisi yang sudah ditetapkan, dari semua toko.
+     */
+    #[Computed]
+    public function totalCommission(): int
+    {
+        return (int) Order::query()
+            ->where('status', OrderStatus::Completed->value)
+            ->sum('commission_amount');
     }
 
     public function approve(int $id): void
@@ -171,6 +184,25 @@ new #[Layout('layouts.admin')] #[Title('Penjual')] class extends Component {
 }; ?>
 
 <section class="w-full space-y-6">
+    {{-- Ringkasan komisi --}}
+    <div class="grid gap-4 sm:grid-cols-2">
+        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Total komisi diterima</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->totalCommission) }}</div>
+            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">dari pesanan penjual yang selesai</div>
+        </div>
+
+        <a
+            href="{{ route('admin.store') }}"
+            wire:navigate
+            class="rounded-2xl border border-blue-100 bg-white p-5 transition hover:shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+        >
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Persentase komisi saat ini</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ StoreSettings::formatPercent(StoreSettings::commissionRate()) }}%</div>
+            <div class="mt-1 text-xs text-blue-700">Ubah di Pengaturan Toko &rarr;</div>
+        </a>
+    </div>
+
     {{-- Tab status --}}
     <div class="flex flex-wrap gap-2">
         @foreach ([['pending', 'Menunggu'], ['approved', 'Disetujui'], ['rejected', 'Ditolak'], ['suspended', 'Ditangguhkan'], ['all', 'Semua']] as [$value, $label])
@@ -202,6 +234,7 @@ new #[Layout('layouts.admin')] #[Title('Penjual')] class extends Component {
                         <th class="px-5 py-3 font-medium">Produk</th>
                         <th class="px-5 py-3 font-medium">Pesanan</th>
                         <th class="px-5 py-3 font-medium">Penjualan</th>
+                        <th class="px-5 py-3 font-medium">Komisi</th>
                         <th class="px-5 py-3 font-medium">Diajukan</th>
                         <th class="px-5 py-3 font-medium">Status</th>
                         <th class="px-5 py-3 font-medium text-end">Aksi</th>
@@ -222,6 +255,7 @@ new #[Layout('layouts.admin')] #[Title('Penjual')] class extends Component {
                             <td class="px-5 py-3">{{ $stats['products'][$profile->id] ?? 0 }}</td>
                             <td class="px-5 py-3">{{ $stats['orders'][$profile->id] ?? 0 }}</td>
                             <td class="px-5 py-3 whitespace-nowrap">{{ \App\Support\Rupiah::format($stats['sales'][$profile->id] ?? 0) }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ \App\Support\Rupiah::format($stats['commission'][$profile->id] ?? 0) }}</td>
                             <td class="px-5 py-3 whitespace-nowrap">{{ $profile->created_at?->format('d/m/Y H:i') }}</td>
                             <td class="px-5 py-3">
                                 <flux:badge :color="$profile->status->color()" size="sm">{{ $profile->status->label() }}</flux:badge>
@@ -232,26 +266,26 @@ new #[Layout('layouts.admin')] #[Title('Penjual')] class extends Component {
                             <td class="px-5 py-3 text-end whitespace-nowrap">
                                 <div class="flex justify-end gap-2">
                                     @if ($profile->status === \App\Enums\SellerStatus::Pending || $profile->status === \App\Enums\SellerStatus::Rejected)
-                                        <flux:button size="sm" variant="primary" wire:click="approve({{ $profile->id }})">Setujui</flux:button>
+                                        <flux:button size="sm" variant="primary" icon="check" wire:click="approve({{ $profile->id }})" title="Setujui" aria-label="Setujui" />
                                     @endif
 
                                     @if ($profile->status === \App\Enums\SellerStatus::Pending)
-                                        <flux:button size="sm" variant="danger" wire:click="openNote({{ $profile->id }}, 'reject')">Tolak</flux:button>
+                                        <flux:button size="sm" variant="danger" icon="x-mark" wire:click="openNote({{ $profile->id }}, 'reject')" title="Tolak" aria-label="Tolak" />
                                     @endif
 
                                     @if ($profile->status === \App\Enums\SellerStatus::Approved)
-                                        <flux:button size="sm" wire:click="openNote({{ $profile->id }}, 'suspend')">Tangguhkan</flux:button>
+                                        <flux:button size="sm" icon="no-symbol" wire:click="openNote({{ $profile->id }}, 'suspend')" title="Tangguhkan" aria-label="Tangguhkan" />
                                     @endif
 
                                     @if ($profile->status === \App\Enums\SellerStatus::Suspended)
-                                        <flux:button size="sm" wire:click="reinstate({{ $profile->id }})">Aktifkan kembali</flux:button>
+                                        <flux:button size="sm" icon="arrow-path" wire:click="reinstate({{ $profile->id }})" title="Aktifkan kembali" aria-label="Aktifkan kembali" />
                                     @endif
                                 </div>
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="px-5 py-10 text-center text-zinc-500">Tidak ada data penjual.</td>
+                            <td colspan="9" class="px-5 py-10 text-center text-zinc-500">Tidak ada data penjual.</td>
                         </tr>
                     @endforelse
                 </tbody>

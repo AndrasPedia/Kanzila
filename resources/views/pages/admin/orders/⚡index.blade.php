@@ -166,37 +166,43 @@ new #[Layout('layouts.admin')] #[Title('Pesanan')] class extends Component {
     }
 }; ?>
 
-<section class="w-full">
+<section class="w-full max-lg:[&_:has(.admin-sticky-filter)]:overflow-clip!">
     <x-admin.panel flush>
-        <div class="flex flex-col gap-3 border-b border-blue-100 p-4 dark:border-zinc-700">
-            <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-                <div class="sm:w-80">
-                    <flux:input
-                        wire:model.live.debounce.300ms="search"
-                        icon="magnifying-glass"
-                        placeholder="Cari no. pesanan atau penerima..."
-                    />
+        {{-- Filter. HP: hanya kotak cari yang menempel di bawah header, sisanya ikut bergulir.
+             sm ke atas: dua baris seperti semula. --}}
+        <div class="max-sm:contents sm:flex sm:flex-col sm:gap-3 sm:border-b sm:border-blue-100 sm:p-4 sm:dark:border-zinc-700">
+            <div class="max-sm:contents sm:flex sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+                <div class="admin-sticky-filter flex items-center gap-2 border-b border-blue-100 bg-white p-3 max-lg:sticky max-lg:top-[4.25rem] max-lg:z-[3] sm:contents dark:border-zinc-700 dark:bg-zinc-900">
+                    <div class="min-w-0 flex-1 sm:w-80 sm:flex-none">
+                        <flux:input
+                            wire:model.live.debounce.300ms="search"
+                            icon="magnifying-glass"
+                            placeholder="Cari no. pesanan atau penerima..."
+                        />
+                    </div>
                 </div>
 
-                <x-admin.select wire:model.live="status" class="sm:w-auto">
-                    <option value="">Semua status</option>
-                    @foreach (\App\Enums\OrderStatus::cases() as $case)
-                        <option value="{{ $case->value }}">{{ $case->label() }}</option>
-                    @endforeach
-                </x-admin.select>
+                <div class="flex flex-col gap-3 border-b border-blue-100 p-3 sm:contents dark:border-zinc-700">
+                    <x-admin.select wire:model.live="status" class="sm:w-auto">
+                        <option value="">Semua status</option>
+                        @foreach (\App\Enums\OrderStatus::cases() as $case)
+                            <option value="{{ $case->value }}">{{ $case->label() }}</option>
+                        @endforeach
+                    </x-admin.select>
 
-                <x-admin.select wire:model.live="seller" class="sm:w-auto">
-                    <option value="">Semua penjual</option>
-                    <option value="store">Toko (admin)</option>
-                    @foreach ($this->sellers as $option)
-                        <option value="{{ $option->id }}">{{ $option->store_name }}</option>
-                    @endforeach
-                </x-admin.select>
+                    <x-admin.select wire:model.live="seller" class="sm:w-auto">
+                        <option value="">Semua penjual</option>
+                        <option value="store">Toko (admin)</option>
+                        @foreach ($this->sellers as $option)
+                            <option value="{{ $option->id }}">{{ $option->store_name }}</option>
+                        @endforeach
+                    </x-admin.select>
 
-                <flux:text class="sm:ms-auto">{{ $this->orders->total() }} pesanan</flux:text>
+                    <flux:text class="sm:ms-auto">{{ $this->orders->total() }} pesanan</flux:text>
+                </div>
             </div>
 
-            <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <div class="flex flex-col gap-3 border-b border-blue-100 p-3 sm:flex-row sm:flex-wrap sm:items-end sm:border-0 sm:p-0 dark:border-zinc-700">
                 <div class="flex items-center gap-2">
                     <label class="text-sm text-blue-900/70 dark:text-zinc-400" for="date-from">Dari</label>
                     <flux:input id="date-from" type="date" wire:model.live="dateFrom" class="sm:w-44" />
@@ -211,7 +217,7 @@ new #[Layout('layouts.admin')] #[Title('Pesanan')] class extends Component {
                     <button
                         type="button"
                         wire:click="resetFilters"
-                        class="text-sm font-medium text-blue-700 hover:underline"
+                        class="text-start text-sm font-medium text-blue-700 hover:underline"
                     >
                         Reset filter
                     </button>
@@ -222,7 +228,7 @@ new #[Layout('layouts.admin')] #[Title('Pesanan')] class extends Component {
                     wire:click="export"
                     wire:loading.attr="disabled"
                     wire:target="export"
-                    class="inline-flex items-center gap-2 rounded-full bg-blue-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60 sm:ms-auto"
+                    class="inline-flex items-center justify-center gap-2 rounded-full bg-blue-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60 sm:ms-auto"
                 >
                     <flux:icon name="arrow-down-tray" class="size-4" />
                     <span wire:loading.remove wire:target="export">Export Excel</span>
@@ -259,9 +265,7 @@ new #[Layout('layouts.admin')] #[Title('Pesanan')] class extends Component {
                                 <flux:badge :color="$order->status->color()" size="sm">{{ $order->status->label() }}</flux:badge>
                             </td>
                             <td class="px-5 py-3 text-end">
-                                <flux:button size="sm" icon="eye" :href="route('admin.orders.show', $order)" wire:navigate>
-                                    Detail
-                                </flux:button>
+                                <flux:button size="sm" icon="eye" :href="route('admin.orders.show', $order)" wire:navigate title="Detail" aria-label="Detail" />
                             </td>
                         </tr>
                     @empty

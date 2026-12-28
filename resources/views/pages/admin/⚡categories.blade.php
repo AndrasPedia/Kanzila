@@ -327,19 +327,16 @@ new #[Layout('layouts.admin')] #[Title('Kategori')] class extends Component {
                                 </td>
                                 <td class="px-5 py-3">
                                     <div class="flex justify-end gap-2">
-                                        <flux:button size="sm" icon="pencil-square" wire:click="edit({{ $category->id }})">
-                                            Edit
-                                        </flux:button>
+                                        <flux:button size="sm" icon="pencil-square" wire:click="edit({{ $category->id }})" title="Edit" aria-label="Edit" />
                                         <flux:button
                                             size="sm"
                                             variant="danger"
                                             icon="trash"
                                             :disabled="$category->products_count > 0"
-                                            :title="$category->products_count > 0 ? 'Masih dipakai produk' : null"
+                                            :title="$category->products_count > 0 ? 'Masih dipakai produk' : 'Hapus'"
+                                            aria-label="Hapus"
                                             wire:click="confirmDelete({{ $category->id }})"
-                                        >
-                                            Hapus
-                                        </flux:button>
+                                        />
                                     </div>
                                 </td>
                             </tr>
@@ -399,19 +396,16 @@ new #[Layout('layouts.admin')] #[Title('Kategori')] class extends Component {
                                 </td>
                                 <td class="px-5 py-3">
                                     <div class="flex justify-end gap-2">
-                                        <flux:button size="sm" icon="pencil-square" wire:click="editArticleCategory({{ $articleCategory->id }})">
-                                            Edit
-                                        </flux:button>
+                                        <flux:button size="sm" icon="pencil-square" wire:click="editArticleCategory({{ $articleCategory->id }})" title="Edit" aria-label="Edit" />
                                         <flux:button
                                             size="sm"
                                             variant="danger"
                                             icon="trash"
                                             :disabled="$articleCategory->articles_count > 0"
-                                            :title="$articleCategory->articles_count > 0 ? 'Masih dipakai artikel' : null"
+                                            :title="$articleCategory->articles_count > 0 ? 'Masih dipakai artikel' : 'Hapus'"
+                                            aria-label="Hapus"
                                             wire:click="confirmDeleteArticleCategory({{ $articleCategory->id }})"
-                                        >
-                                            Hapus
-                                        </flux:button>
+                                        />
                                     </div>
                                 </td>
                             </tr>

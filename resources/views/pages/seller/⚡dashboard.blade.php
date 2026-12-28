@@ -21,15 +21,16 @@ new #[Layout('layouts.seller')] #[Title('Toko Saya')] class extends Component {
 
     /**
      * Penjualan dihitung dari pesanan yang sudah Selesai (diterima pembeli).
-     * "Bulan ini" menurut WIB dan tanggal pesanan dibuat.
+     * "Bulan ini" menurut WIB dan tanggal pesanan dibuat. Komisi hanya ada pada
+     * pesanan yang selesai setelah komisi diberlakukan.
      *
-     * @return array{pending: int, processing: int, salesMonth: int, salesTotal: int}
+     * @return array{pending: int, processing: int, salesMonth: int, salesTotal: int, commissionMonth: int, commissionTotal: int}
      */
     #[Computed]
     public function sales(): array
     {
         $id = $this->profile->id;
-        $monthStart = now(Product::DISCOUNT_TIMEZONE)->startOfMonth()->setTimezone('UTC');
+        $monthStart = now()->startOfMonth();
 
         $completed = fn () => Order::query()
             ->where('seller_profile_id', $id)
@@ -40,6 +41,8 @@ new #[Layout('layouts.seller')] #[Title('Toko Saya')] class extends Component {
             'processing' => Order::query()->where('seller_profile_id', $id)->where('status', OrderStatus::Processing->value)->count(),
             'salesMonth' => (int) $completed()->where('created_at', '>=', $monthStart)->sum('total_amount'),
             'salesTotal' => (int) $completed()->sum('total_amount'),
+            'commissionMonth' => (int) $completed()->where('created_at', '>=', $monthStart)->sum('commission_amount'),
+            'commissionTotal' => (int) $completed()->sum('commission_amount'),
         ];
     }
 
@@ -89,6 +92,13 @@ new #[Layout('layouts.seller')] #[Title('Toko Saya')] class extends Component {
 <div class="space-y-6">
     @php($sales = $this->sales)
     @php($products = $this->products)
+    @php($commissionRate = \App\Support\StoreSettings::commissionRate())
+
+    @if ($commissionRate > 0)
+        <div class="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+            Komisi toko saat ini {{ \App\Support\StoreSettings::formatPercent($commissionRate) }}% dari nilai tiap pesanan yang selesai (setelah voucher).
+        </div>
+    @endif
 
     {{-- Ringkasan --}}
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -119,13 +129,27 @@ new #[Layout('layouts.seller')] #[Title('Toko Saya')] class extends Component {
         <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
             <div class="text-sm text-blue-900/70 dark:text-zinc-400">Penjualan bulan ini</div>
             <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($sales['salesMonth']) }}</div>
-            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">pesanan selesai</div>
+            @if ($sales['commissionMonth'] > 0)
+                <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">
+                    Diterima {{ \App\Support\Rupiah::format($sales['salesMonth'] - $sales['commissionMonth']) }}
+                    (komisi {{ \App\Support\Rupiah::format($sales['commissionMonth']) }})
+                </div>
+            @else
+                <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">pesanan selesai</div>
+            @endif
         </div>
 
         <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
             <div class="text-sm text-blue-900/70 dark:text-zinc-400">Total penjualan</div>
             <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($sales['salesTotal']) }}</div>
-            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">pesanan selesai</div>
+            @if ($sales['commissionTotal'] > 0)
+                <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">
+                    Diterima {{ \App\Support\Rupiah::format($sales['salesTotal'] - $sales['commissionTotal']) }}
+                    (komisi {{ \App\Support\Rupiah::format($sales['commissionTotal']) }})
+                </div>
+            @else
+                <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">pesanan selesai</div>
+            @endif
         </div>
     </div>
 

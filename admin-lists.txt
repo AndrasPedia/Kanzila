@@ -1,0 +1,4276 @@
+﻿
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡affiliates.blade.php =====
+
+<?php
+
+use App\Enums\AffiliateCodeRequestStatus;
+use App\Enums\AffiliateStatus;
+use App\Enums\OrderStatus;
+use App\Models\AffiliateCodeRequest;
+use App\Models\AffiliatePoint;
+use App\Models\AffiliateProfile;
+use App\Models\Order;
+use App\Services\AffiliateService;
+use App\Support\StoreSettings;
+use Flux\Flux;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Layout('layouts.admin')] #[Title('Affiliate')] class extends Component {
+    use WithPagination;
+
+    #[Url]
+    public string $status = 'pending';
+
+    /** Id affiliate (reject, suspend) atau id pengajuan kode (reject-code), sesuai $noteAction. */
+    #[Locked]
+    public ?int $targetId = null;
+
+    /** 'reject', 'suspend', atau 'reject-code' */
+    #[Locked]
+    public string $noteAction = '';
+
+    public string $note = '';
+
+    public function updatedStatus(): void
+    {
+        $this->resetPage();
+    }
+
+    /**
+     * @return LengthAwarePaginator<int, AffiliateProfile>
+     */
+    #[Computed]
+    public function profiles(): LengthAwarePaginator
+    {
+        $filter = AffiliateStatus::tryFrom($this->status);
+
+        return AffiliateProfile::query()
+            ->with('user')
+            ->when($filter, fn ($query) => $query->where('status', $filter->value))
+            ->latest('id')
+            ->paginate(10);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    #[Computed]
+    public function counts(): array
+    {
+        return AffiliateProfile::query()
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status')
+            ->map(fn ($total) => (int) $total)
+            ->all();
+    }
+
+    /**
+     * Pengajuan kode yang menunggu keputusan, yang paling lama dulu.
+     *
+     * @return Collection<int, AffiliateCodeRequest>
+     */
+    #[Computed]
+    public function codeRequests(): Collection
+    {
+        return AffiliateCodeRequest::query()
+            ->with('affiliate.user')
+            ->where('status', AffiliateCodeRequestStatus::Pending->value)
+            ->oldest('id')
+            ->get();
+    }
+
+    /**
+     * Jumlah pesanan (tanpa yang dibatalkan) dan total poin untuk affiliate yang tampil di halaman ini.
+     *
+     * @return array{orders: array<int, int>, points: array<int, int>}
+     */
+    #[Computed]
+    public function stats(): array
+    {
+        $ids = $this->profiles->pluck('id')->all();
+
+        $orders = Order::query()
+            ->whereIn('affiliate_profile_id', $ids)
+            ->where('status', '!=', OrderStatus::Cancelled->value)
+            ->toBase()
+            ->selectRaw('affiliate_profile_id, count(*) as total')
+            ->groupBy('affiliate_profile_id')
+            ->pluck('total', 'affiliate_profile_id');
+
+        $points = AffiliatePoint::query()
+            ->whereIn('affiliate_profile_id', $ids)
+            ->toBase()
+            ->selectRaw('affiliate_profile_id, sum(points) as total')
+            ->groupBy('affiliate_profile_id')
+            ->pluck('total', 'affiliate_profile_id');
+
+        return [
+            'orders' => $orders->map(fn ($value) => (int) $value)->all(),
+            'points' => $points->map(fn ($value) => (int) $value)->all(),
+        ];
+    }
+
+    /**
+     * Seluruh poin yang sudah dibagikan ke semua affiliate.
+     */
+    #[Computed]
+    public function totalPoints(): int
+    {
+        return (int) AffiliatePoint::query()->sum('points');
+    }
+
+    public function approve(int $id): void
+    {
+        $this->perform($id, fn (AffiliateService $service, AffiliateProfile $profile) => $service->approve($profile), 'Affiliate disetujui.');
+    }
+
+    public function reinstate(int $id): void
+    {
+        $this->perform($id, fn (AffiliateService $service, AffiliateProfile $profile) => $service->reinstate($profile), 'Affiliate diaktifkan kembali.');
+    }
+
+    public function approveCode(int $id): void
+    {
+        $this->performCode($id, fn (AffiliateService $service, AffiliateCodeRequest $request) => $service->approveCode($request), 'Kode disetujui dan langsung berlaku.');
+    }
+
+    public function openNote(int $id, string $action): void
+    {
+        if (! in_array($action, ['reject', 'suspend', 'reject-code'], true)) {
+            return;
+        }
+
+        $this->targetId = $id;
+        $this->noteAction = $action;
+        $this->note = '';
+        $this->resetValidation();
+
+        Flux::modal('affiliate-note')->show();
+    }
+
+    public function submitNote(): void
+    {
+        $this->validate(
+            ['note' => ['required', 'string', 'min:5', 'max:255']],
+            [],
+            ['note' => 'alasan'],
+        );
+
+        if ($this->targetId === null) {
+            return;
+        }
+
+        $note = trim($this->note);
+
+        if ($this->noteAction === 'reject-code') {
+            $this->performCode($this->targetId, fn (AffiliateService $service, AffiliateCodeRequest $request) => $service->rejectCode($request, $note), 'Pengajuan kode ditolak.');
+        } elseif ($this->noteAction === 'suspend') {
+            $this->perform($this->targetId, fn (AffiliateService $service, AffiliateProfile $profile) => $service->suspend($profile, $note), 'Affiliate ditangguhkan.');
+        } else {
+            $this->perform($this->targetId, fn (AffiliateService $service, AffiliateProfile $profile) => $service->reject($profile, $note), 'Pengajuan ditolak.');
+        }
+
+        Flux::modal('affiliate-note')->close();
+        $this->reset(['targetId', 'noteAction', 'note']);
+    }
+
+    private function perform(int $id, \Closure $action, string $success): void
+    {
+        try {
+            $action(app(AffiliateService::class), AffiliateProfile::findOrFail($id));
+        } catch (\InvalidArgumentException $e) {
+            unset($this->profiles, $this->counts, $this->stats);
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        }
+
+        unset($this->profiles, $this->counts, $this->stats);
+        Flux::toast(variant: 'success', text: $success);
+    }
+
+    private function performCode(int $id, \Closure $action, string $success): void
+    {
+        try {
+            $action(app(AffiliateService::class), AffiliateCodeRequest::findOrFail($id));
+        } catch (\InvalidArgumentException $e) {
+            unset($this->codeRequests, $this->profiles, $this->stats);
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        }
+
+        unset($this->codeRequests, $this->profiles, $this->stats);
+        Flux::toast(variant: 'success', text: $success);
+    }
+}; ?>
+
+<section class="w-full space-y-6">
+    {{-- Ringkasan --}}
+    <div class="grid gap-4 sm:grid-cols-3">
+        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Total poin dibagikan</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ number_format($this->totalPoints, 0, ',', '.') }}</div>
+            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">1 poin = Rp 1</div>
+        </div>
+
+        <a
+            href="{{ route('admin.store') }}"
+            wire:navigate
+            class="rounded-2xl border border-blue-100 bg-white p-5 transition hover:shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+        >
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Poin untuk affiliate</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ StoreSettings::formatPercent(StoreSettings::affiliatePointRate()) }}%</div>
+            <div class="mt-1 text-xs text-blue-700">Ubah di Pengaturan Toko &rarr;</div>
+        </a>
+
+        <a
+            href="{{ route('admin.store') }}"
+            wire:navigate
+            class="rounded-2xl border border-blue-100 bg-white p-5 transition hover:shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+        >
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Diskon untuk pembeli</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ StoreSettings::formatPercent(StoreSettings::referralDiscountRate()) }}%</div>
+            <div class="mt-1 text-xs text-blue-700">Ubah di Pengaturan Toko &rarr;</div>
+        </a>
+    </div>
+
+    {{-- Permintaan kode --}}
+    @if ($this->codeRequests->isNotEmpty())
+        <x-admin.panel title="Permintaan kode ({{ $this->codeRequests->count() }})" description="Affiliate mengajukan kode baru atau mengganti kodenya." flush>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="border-b border-blue-100 text-blue-900/60 dark:border-zinc-700 dark:text-zinc-400">
+                        <tr>
+                            <th class="px-5 py-3 font-medium">Affiliate</th>
+                            <th class="px-5 py-3 font-medium">Kode sekarang</th>
+                            <th class="px-5 py-3 font-medium">Kode diajukan</th>
+                            <th class="px-5 py-3 font-medium">Diajukan</th>
+                            <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-blue-50 dark:divide-zinc-700">
+                        @foreach ($this->codeRequests as $request)
+                            <tr wire:key="code-request-{{ $request->id }}">
+                                <td class="px-5 py-3">
+                                    <div class="font-medium text-blue-950 dark:text-white">{{ $request->affiliate->user->name }}</div>
+                                    <div class="text-xs text-zinc-500">{{ $request->affiliate->user->email }}</div>
+                                </td>
+                                <td class="px-5 py-3 whitespace-nowrap font-mono">{{ $request->affiliate->code ?? '-' }}</td>
+                                <td class="px-5 py-3 whitespace-nowrap font-mono font-bold text-blue-950 dark:text-white">{{ $request->code }}</td>
+                                <td class="px-5 py-3 whitespace-nowrap">{{ $request->created_at?->format('d/m/Y H:i') }}</td>
+                                <td class="px-5 py-3 text-end whitespace-nowrap">
+                                    <div class="flex justify-end gap-2">
+                                        <flux:button size="sm" variant="primary" wire:click="approveCode({{ $request->id }})">Setujui</flux:button>
+                                        <flux:button size="sm" variant="danger" wire:click="openNote({{ $request->id }}, 'reject-code')">Tolak</flux:button>
+                                    </div>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </x-admin.panel>
+    @endif
+
+    {{-- Tab status --}}
+    <div class="flex flex-wrap gap-2">
+        @foreach ([['pending', 'Menunggu'], ['approved', 'Disetujui'], ['rejected', 'Ditolak'], ['suspended', 'Ditangguhkan'], ['all', 'Semua']] as [$value, $label])
+            <button
+                type="button"
+                wire:key="tab-{{ $value }}"
+                wire:click="$set('status', '{{ $value }}')"
+                @class([
+                    'rounded-full border px-4 py-2 text-sm font-medium transition',
+                    'border-blue-700 bg-blue-700 text-white' => $status === $value,
+                    'border-blue-200 bg-white text-blue-950 hover:bg-blue-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-white' => $status !== $value,
+                ])
+            >
+                {{ $label }}
+                <span class="ms-1 opacity-70">{{ $value === 'all' ? array_sum($this->counts) : ($this->counts[$value] ?? 0) }}</span>
+            </button>
+        @endforeach
+    </div>
+
+    <x-admin.panel flush>
+        @php($stats = $this->stats)
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-blue-100 text-blue-900/60 dark:border-zinc-700 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Affiliate</th>
+                        <th class="px-5 py-3 font-medium">Rencana promosi</th>
+                        <th class="px-5 py-3 font-medium">Kode</th>
+                        <th class="px-5 py-3 font-medium">Pesanan</th>
+                        <th class="px-5 py-3 font-medium">Poin</th>
+                        <th class="px-5 py-3 font-medium">Diajukan</th>
+                        <th class="px-5 py-3 font-medium">Status</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-blue-50 dark:divide-zinc-700">
+                    @forelse ($this->profiles as $profile)
+                        <tr wire:key="affiliate-{{ $profile->id }}">
+                            <td class="px-5 py-3">
+                                <div class="font-medium text-blue-950 dark:text-white">{{ $profile->user->name }}</div>
+                                <div class="text-xs text-zinc-500">{{ $profile->user->email }}</div>
+                                <div class="text-xs text-zinc-500">{{ $profile->phone }}</div>
+                            </td>
+                            <td class="max-w-xs px-5 py-3">
+                                <div class="line-clamp-3 text-xs text-blue-900/70 dark:text-zinc-400">{{ $profile->promotion_plan }}</div>
+                            </td>
+                            <td class="px-5 py-3 whitespace-nowrap font-mono">{{ $profile->code ?? '-' }}</td>
+                            <td class="px-5 py-3">{{ $stats['orders'][$profile->id] ?? 0 }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ number_format($stats['points'][$profile->id] ?? 0, 0, ',', '.') }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $profile->created_at?->format('d/m/Y H:i') }}</td>
+                            <td class="px-5 py-3">
+                                <flux:badge :color="$profile->status->color()" size="sm">{{ $profile->status->label() }}</flux:badge>
+                                @if ($profile->status_note)
+                                    <div class="mt-1 max-w-[14rem] text-xs text-zinc-500">{{ $profile->status_note }}</div>
+                                @endif
+                            </td>
+                            <td class="px-5 py-3 text-end whitespace-nowrap">
+                                <div class="flex justify-end gap-2">
+                                    @if ($profile->status === \App\Enums\AffiliateStatus::Pending || $profile->status === \App\Enums\AffiliateStatus::Rejected)
+                                        <flux:button size="sm" variant="primary" wire:click="approve({{ $profile->id }})">Setujui</flux:button>
+                                    @endif
+
+                                    @if ($profile->status === \App\Enums\AffiliateStatus::Pending)
+                                        <flux:button size="sm" variant="danger" wire:click="openNote({{ $profile->id }}, 'reject')">Tolak</flux:button>
+                                    @endif
+
+                                    @if ($profile->status === \App\Enums\AffiliateStatus::Approved)
+                                        <flux:button size="sm" wire:click="openNote({{ $profile->id }}, 'suspend')">Tangguhkan</flux:button>
+                                    @endif
+
+                                    @if ($profile->status === \App\Enums\AffiliateStatus::Suspended)
+                                        <flux:button size="sm" wire:click="reinstate({{ $profile->id }})">Aktifkan kembali</flux:button>
+                                    @endif
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="8" class="px-5 py-10 text-center text-zinc-500">Tidak ada data affiliate.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->profiles->hasPages())
+            <div class="border-t border-blue-100 px-4 py-3 dark:border-zinc-700">
+                {{ $this->profiles->links() }}
+            </div>
+        @endif
+    </x-admin.panel>
+
+    <flux:modal name="affiliate-note" class="w-full md:w-[28rem]">
+        <form wire:submit="submitNote" class="space-y-5" novalidate>
+            <div>
+                <flux:heading size="lg">
+                    @if ($noteAction === 'suspend')
+                        Tangguhkan affiliate
+                    @elseif ($noteAction === 'reject-code')
+                        Tolak pengajuan kode
+                    @else
+                        Tolak pengajuan
+                    @endif
+                </flux:heading>
+                <flux:text class="mt-2">Alasan ini akan terlihat oleh pemilik akun.</flux:text>
+            </div>
+
+            <flux:textarea wire:model="note" label="Alasan" rows="3" />
+
+            <div class="flex justify-end gap-3">
+                <flux:modal.close>
+                    <flux:button variant="ghost">Batal</flux:button>
+                </flux:modal.close>
+                <flux:button type="submit" variant="danger">{{ $noteAction === 'suspend' ? 'Tangguhkan' : 'Tolak' }}</flux:button>
+            </div>
+        </form>
+    </flux:modal>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡categories.blade.php =====
+
+<?php
+
+use App\Models\ArticleCategory;
+use App\Models\Category;
+use Flux\Flux;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Layout('layouts.admin')] #[Title('Kategori')] class extends Component {
+    use WithPagination;
+
+    #[Url]
+    public string $search = '';
+
+    #[Locked]
+    public ?int $editingId = null;
+
+    #[Locked]
+    public ?int $deletingId = null;
+
+    public string $name = '';
+
+    public string $description = '';
+
+    #[Locked]
+    public ?int $editingArticleCategoryId = null;
+
+    #[Locked]
+    public ?int $deletingArticleCategoryId = null;
+
+    public string $articleCategoryName = '';
+
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+    /**
+     * Aturan untuk form kategori produk.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    protected function rules(): array
+    {
+        return [
+            'name' => ['required', 'string', 'max:100', Rule::unique('categories', 'name')->ignore($this->editingId)],
+            'description' => ['nullable', 'string', 'max:500'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function validationAttributes(): array
+    {
+        return [
+            'name' => 'Nama kategori',
+            'description' => 'Deskripsi',
+            'articleCategoryName' => 'Nama kategori artikel',
+        ];
+    }
+
+    #[Computed]
+    public function categories(): LengthAwarePaginator
+    {
+        $keyword = trim($this->search);
+
+        return Category::query()
+            ->withCount('products')
+            ->when($keyword !== '', fn ($query) => $query->where('name', 'like', '%'.$keyword.'%'))
+            ->orderBy('name')
+            ->paginate(10);
+    }
+
+    #[Computed]
+    public function deletingCategory(): ?Category
+    {
+        return $this->deletingId ? Category::find($this->deletingId) : null;
+    }
+
+    /**
+     * @return Collection<int, ArticleCategory>
+     */
+    #[Computed]
+    public function articleCategories(): Collection
+    {
+        return ArticleCategory::query()
+            ->withCount('articles')
+            ->orderBy('name')
+            ->get();
+    }
+
+    #[Computed]
+    public function deletingArticleCategory(): ?ArticleCategory
+    {
+        return $this->deletingArticleCategoryId ? ArticleCategory::find($this->deletingArticleCategoryId) : null;
+    }
+
+    protected function resetForm(): void
+    {
+        $this->reset(['name', 'description', 'editingId']);
+        $this->resetValidation();
+    }
+
+    public function create(): void
+    {
+        $this->resetForm();
+
+        Flux::modal('category-form')->show();
+    }
+
+    public function edit(int $id): void
+    {
+        $category = Category::findOrFail($id);
+
+        $this->resetForm();
+
+        $this->editingId = $category->id;
+        $this->name = $category->name;
+        $this->description = $category->description ?? '';
+
+        Flux::modal('category-form')->show();
+    }
+
+    public function save(): void
+    {
+        $this->name = trim($this->name);
+        $this->description = trim($this->description);
+
+        $validated = $this->validate();
+
+        $data = [
+            'name' => $validated['name'],
+            'description' => ($validated['description'] ?? '') !== '' ? $validated['description'] : null,
+        ];
+
+        if ($this->editingId === null) {
+            Category::create([...$data, 'slug' => Category::uniqueSlug($data['name'])]);
+
+            $message = 'Kategori "'.$data['name'].'" berhasil ditambahkan.';
+        } else {
+            // Slug sengaja tidak diubah supaya tautan lama tetap berfungsi.
+            Category::findOrFail($this->editingId)->update($data);
+
+            $message = 'Kategori "'.$data['name'].'" berhasil diperbarui.';
+        }
+
+        Flux::modal('category-form')->close();
+        Flux::toast(variant: 'success', text: $message);
+
+        $this->resetForm();
+    }
+
+    public function confirmDelete(int $id): void
+    {
+        $this->deletingId = $id;
+
+        Flux::modal('delete-category')->show();
+    }
+
+    public function delete(): void
+    {
+        $category = $this->deletingCategory;
+
+        if ($category !== null) {
+            // Termasuk produk yang sudah dihapus lunak: barisnya masih ada dan menahan penghapusan.
+            if ($category->products()->withTrashed()->exists()) {
+                Flux::toast(variant: 'danger', text: 'Kategori "'.$category->name.'" masih dipakai produk, jadi tidak bisa dihapus.');
+            } else {
+                $category->delete();
+
+                Flux::toast(variant: 'success', text: 'Kategori "'.$category->name.'" berhasil dihapus.');
+            }
+        }
+
+        $this->deletingId = null;
+        Flux::modal('delete-category')->close();
+
+        // Jika halaman saat ini menjadi kosong, mundur satu halaman.
+        unset($this->categories);
+
+        if ($this->categories->isEmpty() && $this->categories->currentPage() > 1) {
+            $this->previousPage();
+            unset($this->categories);
+        }
+    }
+
+    protected function resetArticleCategoryForm(): void
+    {
+        $this->reset(['articleCategoryName', 'editingArticleCategoryId']);
+        $this->resetValidation('articleCategoryName');
+    }
+
+    public function createArticleCategory(): void
+    {
+        $this->resetArticleCategoryForm();
+
+        Flux::modal('article-category-form')->show();
+    }
+
+    public function editArticleCategory(int $id): void
+    {
+        $category = ArticleCategory::findOrFail($id);
+
+        $this->resetArticleCategoryForm();
+
+        $this->editingArticleCategoryId = $category->id;
+        $this->articleCategoryName = $category->name;
+
+        Flux::modal('article-category-form')->show();
+    }
+
+    public function saveArticleCategory(): void
+    {
+        $this->articleCategoryName = trim($this->articleCategoryName);
+
+        $validated = $this->validate([
+            'articleCategoryName' => [
+                'required',
+                'string',
+                'max:60',
+                Rule::unique('article_categories', 'name')->ignore($this->editingArticleCategoryId),
+            ],
+        ]);
+
+        $name = $validated['articleCategoryName'];
+
+        if ($this->editingArticleCategoryId === null) {
+            ArticleCategory::create(['name' => $name, 'slug' => ArticleCategory::uniqueSlug($name)]);
+
+            $message = 'Kategori artikel "'.$name.'" berhasil ditambahkan.';
+        } else {
+            // Slug tidak diubah supaya tautan penyaring blog yang lama tetap berfungsi.
+            ArticleCategory::findOrFail($this->editingArticleCategoryId)->update(['name' => $name]);
+
+            $message = 'Kategori artikel "'.$name.'" berhasil diperbarui.';
+        }
+
+        unset($this->articleCategories);
+
+        Flux::modal('article-category-form')->close();
+        Flux::toast(variant: 'success', text: $message);
+
+        $this->resetArticleCategoryForm();
+    }
+
+    public function confirmDeleteArticleCategory(int $id): void
+    {
+        $this->deletingArticleCategoryId = $id;
+
+        Flux::modal('delete-article-category')->show();
+    }
+
+    public function deleteArticleCategory(): void
+    {
+        $category = $this->deletingArticleCategory;
+
+        if ($category !== null) {
+            if ($category->articles()->exists()) {
+                Flux::toast(variant: 'danger', text: 'Kategori artikel "'.$category->name.'" masih dipakai artikel, jadi tidak bisa dihapus.');
+            } else {
+                $category->delete();
+
+                Flux::toast(variant: 'success', text: 'Kategori artikel "'.$category->name.'" berhasil dihapus.');
+            }
+        }
+
+        $this->deletingArticleCategoryId = null;
+
+        Flux::modal('delete-article-category')->close();
+
+        unset($this->articleCategories);
+    }
+}; ?>
+
+<section class="w-full space-y-10">
+    {{-- Kategori produk --}}
+    <div class="space-y-3">
+        <flux:heading size="lg">Kategori Produk</flux:heading>
+
+        <x-admin.panel flush>
+            <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
+                <div class="sm:w-72">
+                    <flux:input
+                        wire:model.live.debounce.300ms="search"
+                        icon="magnifying-glass"
+                        placeholder="Cari nama kategori..."
+                    />
+                </div>
+
+                <flux:text class="sm:ms-auto">{{ $this->categories->total() }} kategori</flux:text>
+
+                <flux:button variant="primary" icon="plus" wire:click="create">
+                    Tambah Kategori
+                </flux:button>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
+                        <tr>
+                            <th class="px-5 py-3 font-medium">Nama</th>
+                            <th class="px-5 py-3 font-medium">Slug</th>
+                            <th class="px-5 py-3 font-medium">Deskripsi</th>
+                            <th class="px-5 py-3 font-medium">Produk</th>
+                            <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                        @forelse ($this->categories as $category)
+                            <tr wire:key="category-{{ $category->id }}">
+                                <td class="px-5 py-3 font-medium text-zinc-900 dark:text-white">{{ $category->name }}</td>
+                                <td class="px-5 py-3 text-zinc-500">{{ $category->slug }}</td>
+                                <td class="max-w-xs truncate px-5 py-3">{{ $category->description ?: '-' }}</td>
+                                <td class="px-5 py-3">
+                                    <flux:badge :color="$category->products_count > 0 ? 'blue' : 'zinc'" size="sm">
+                                        {{ $category->products_count }}
+                                    </flux:badge>
+                                </td>
+                                <td class="px-5 py-3">
+                                    <div class="flex justify-end gap-2">
+                                        <flux:button size="sm" icon="pencil-square" wire:click="edit({{ $category->id }})">
+                                            Edit
+                                        </flux:button>
+                                        <flux:button
+                                            size="sm"
+                                            variant="danger"
+                                            icon="trash"
+                                            :disabled="$category->products_count > 0"
+                                            :title="$category->products_count > 0 ? 'Masih dipakai produk' : null"
+                                            wire:click="confirmDelete({{ $category->id }})"
+                                        >
+                                            Hapus
+                                        </flux:button>
+                                    </div>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="5" class="px-5 py-10 text-center text-zinc-500">
+                                    {{ trim($search) !== '' ? 'Tidak ada kategori yang cocok.' : 'Belum ada kategori.' }}
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+
+            @if ($this->categories->hasPages())
+                <div class="border-t border-zinc-200 px-5 py-3 dark:border-zinc-700">
+                    {{ $this->categories->links() }}
+                </div>
+            @endif
+        </x-admin.panel>
+    </div>
+
+    {{-- Kategori artikel --}}
+    <div class="space-y-3">
+        <flux:heading size="lg">Kategori Artikel</flux:heading>
+
+        <x-admin.panel flush>
+            <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
+                <flux:text>Dipakai untuk mengelompokkan artikel di blog.</flux:text>
+
+                <flux:text class="sm:ms-auto">{{ $this->articleCategories->count() }} kategori</flux:text>
+
+                <flux:button variant="primary" icon="plus" wire:click="createArticleCategory">
+                    Tambah Kategori Artikel
+                </flux:button>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
+                        <tr>
+                            <th class="px-5 py-3 font-medium">Nama</th>
+                            <th class="px-5 py-3 font-medium">Slug</th>
+                            <th class="px-5 py-3 font-medium">Artikel</th>
+                            <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                        @forelse ($this->articleCategories as $articleCategory)
+                            <tr wire:key="article-category-{{ $articleCategory->id }}">
+                                <td class="px-5 py-3 font-medium text-zinc-900 dark:text-white">{{ $articleCategory->name }}</td>
+                                <td class="px-5 py-3 text-zinc-500">{{ $articleCategory->slug }}</td>
+                                <td class="px-5 py-3">
+                                    <flux:badge :color="$articleCategory->articles_count > 0 ? 'blue' : 'zinc'" size="sm">
+                                        {{ $articleCategory->articles_count }}
+                                    </flux:badge>
+                                </td>
+                                <td class="px-5 py-3">
+                                    <div class="flex justify-end gap-2">
+                                        <flux:button size="sm" icon="pencil-square" wire:click="editArticleCategory({{ $articleCategory->id }})">
+                                            Edit
+                                        </flux:button>
+                                        <flux:button
+                                            size="sm"
+                                            variant="danger"
+                                            icon="trash"
+                                            :disabled="$articleCategory->articles_count > 0"
+                                            :title="$articleCategory->articles_count > 0 ? 'Masih dipakai artikel' : null"
+                                            wire:click="confirmDeleteArticleCategory({{ $articleCategory->id }})"
+                                        >
+                                            Hapus
+                                        </flux:button>
+                                    </div>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="4" class="px-5 py-10 text-center text-zinc-500">Belum ada kategori artikel.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </x-admin.panel>
+    </div>
+
+    {{-- Modal tambah / ubah kategori produk --}}
+    <flux:modal name="category-form" class="w-full max-w-md">
+        <form wire:submit="save" class="space-y-6" novalidate>
+            <flux:heading size="lg">{{ $editingId ? 'Ubah Kategori' : 'Tambah Kategori' }}</flux:heading>
+
+            <flux:input wire:model="name" label="Nama kategori" placeholder="Contoh: Perlengkapan Dapur" />
+
+            <flux:textarea wire:model="description" label="Deskripsi (opsional)" rows="3" />
+
+            @unless ($editingId)
+                <flux:text class="text-sm">Alamat (slug) dibuat otomatis dari nama dan tidak berubah setelahnya.</flux:text>
+            @endunless
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="save">
+                    Simpan
+                </flux:button>
+            </div>
+        </form>
+    </flux:modal>
+
+    {{-- Modal konfirmasi hapus kategori produk --}}
+    <flux:modal name="delete-category" class="max-w-md">
+        <div class="space-y-6">
+            <div>
+                <flux:heading size="lg">Hapus kategori?</flux:heading>
+                <flux:text class="mt-2">
+                    Kategori <strong>{{ $this->deletingCategory?->name }}</strong> akan dihapus permanen.
+                    Tindakan ini tidak bisa dibatalkan.
+                </flux:text>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button variant="danger" wire:click="delete">Ya, Hapus</flux:button>
+            </div>
+        </div>
+    </flux:modal>
+
+    {{-- Modal tambah / ubah kategori artikel --}}
+    <flux:modal name="article-category-form" class="w-full max-w-md">
+        <form wire:submit="saveArticleCategory" class="space-y-6" novalidate>
+            <flux:heading size="lg">{{ $editingArticleCategoryId ? 'Ubah Kategori Artikel' : 'Tambah Kategori Artikel' }}</flux:heading>
+
+            <flux:input wire:model="articleCategoryName" label="Nama kategori artikel" placeholder="Contoh: Resep dan Tips" maxlength="60" />
+
+            @unless ($editingArticleCategoryId)
+                <flux:text class="text-sm">Alamat (slug) dibuat otomatis dari nama dan tidak berubah setelahnya.</flux:text>
+            @endunless
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="saveArticleCategory">
+                    Simpan
+                </flux:button>
+            </div>
+        </form>
+    </flux:modal>
+
+    {{-- Modal konfirmasi hapus kategori artikel --}}
+    <flux:modal name="delete-article-category" class="max-w-md">
+        <div class="space-y-6">
+            <div>
+                <flux:heading size="lg">Hapus kategori artikel?</flux:heading>
+                <flux:text class="mt-2">
+                    Kategori <strong>{{ $this->deletingArticleCategory?->name }}</strong> akan dihapus permanen.
+                    Tindakan ini tidak bisa dibatalkan.
+                </flux:text>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button variant="danger" wire:click="deleteArticleCategory">Ya, Hapus</flux:button>
+            </div>
+        </div>
+    </flux:modal>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡chat.blade.php =====
+
+<?php
+
+use App\Models\ChatMessage;
+use App\Models\Conversation;
+use App\Models\User;
+use App\Services\ChatService;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+
+new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
+    #[Url(as: 'c')]
+    public ?int $conversationId = null;
+
+    public string $search = '';
+
+    public string $body = '';
+
+    public function mount(): void
+    {
+        $this->markRead();
+    }
+
+    /**
+     * Percakapan yang sedang dibuka (null bila tidak ada atau ID tidak ditemukan).
+     */
+    #[Computed]
+    public function selected(): ?Conversation
+    {
+        if ($this->conversationId === null) {
+            return null;
+        }
+
+        return Conversation::query()->with('user')->whereNull('seller_profile_id')->find($this->conversationId);
+    }
+
+    /**
+     * Daftar percakapan yang sudah punya pesan, terbaru di atas.
+     *
+     * @return Collection<int, Conversation>
+     */
+    #[Computed]
+    public function conversations(): Collection
+    {
+        return Conversation::query()
+            ->with('user')
+            ->whereNull('seller_profile_id')
+            ->whereNotNull('last_message_at')
+            ->when($this->search !== '', fn ($query) => $query->whereHas('user', fn ($user) => $user
+                ->where('name', 'like', '%'.$this->search.'%')
+                ->orWhere('email', 'like', '%'.$this->search.'%')))
+            ->withCount(['messages as unread_count' => fn ($query) => $query
+                ->where('is_from_customer', true)
+                ->whereNull('read_at')])
+            ->addSelect(['last_body' => ChatMessage::query()
+                ->select('body')
+                ->whereColumn('conversation_id', 'conversations.id')
+                ->latest('id')
+                ->limit(1)])
+            ->latest('last_message_at')
+            ->limit(50)
+            ->get();
+    }
+
+    /**
+     * 100 pesan terbaru dari percakapan yang dibuka, dari yang paling lama.
+     *
+     * @return Collection<int, ChatMessage>
+     */
+    #[Computed]
+    public function messages(): Collection
+    {
+        $conversation = $this->selected;
+
+        if ($conversation === null) {
+            return new Collection();
+        }
+
+        return $conversation->messages()
+            ->latest('id')
+            ->limit(100)
+            ->get()
+            ->reverse()
+            ->values();
+    }
+
+    public function open(int $id): void
+    {
+        $this->conversationId = $id;
+        $this->reset('body');
+        $this->markRead();
+    }
+
+    public function close(): void
+    {
+        $this->conversationId = null;
+        $this->reset('body');
+    }
+
+    /**
+     * Tandai pesan pelanggan di percakapan yang dibuka sebagai sudah dibaca.
+     */
+    public function markRead(): void
+    {
+        $conversation = $this->selected;
+
+        if ($conversation !== null && app(ChatService::class)->markRead($conversation, asAdmin: true) > 0) {
+            $this->dispatch('chat-read');
+        }
+    }
+
+    public function reply(): void
+    {
+        $conversation = $this->selected;
+
+        if ($conversation === null) {
+            return;
+        }
+
+        $this->body = trim($this->body);
+
+        $this->validate(
+            ['body' => ['required', 'string', 'max:1000']],
+            [],
+            ['body' => 'Balasan'],
+        );
+
+        /** @var User $admin */
+        $admin = Auth::user();
+
+        app(ChatService::class)->send($conversation, $admin, $this->body);
+
+        $this->reset('body');
+        $this->dispatch('chat-scroll');
+    }
+}; ?>
+
+<div wire:poll.5s.visible="markRead" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+    {{-- Daftar percakapan.
+         HP: kartu dipasang fixed memenuhi layar di bawah header; hanya daftarnya yang bisa digulir.
+         Desktop (lg): kartu biasa di dalam grid. --}}
+    <div @class([
+        'min-w-0 lg:col-span-1',
+        'hidden lg:block' => $this->selected,
+        'fixed inset-x-3 bottom-3 top-[4.5rem] z-[4] lg:static lg:z-auto' => ! $this->selected,
+    ])>
+        <div class="flex h-full flex-col overflow-hidden rounded-xl border border-blue-100 bg-white lg:block lg:h-auto dark:border-zinc-700 dark:bg-zinc-900">
+            <div class="shrink-0 border-b border-zinc-200 p-4 dark:border-zinc-700">
+                <flux:input
+                    wire:model.live.debounce.300ms="search"
+                    icon="magnifying-glass"
+                    placeholder="Cari nama atau email..."
+                />
+            </div>
+
+            <div class="min-h-0 flex-1 divide-y divide-zinc-200 overflow-y-auto overscroll-contain lg:max-h-[36rem] lg:flex-none dark:divide-zinc-700">
+                @forelse ($this->conversations as $conversation)
+                    <button
+                        type="button"
+                        wire:click="open({{ $conversation->id }})"
+                        wire:key="conv-{{ $conversation->id }}"
+                        @class([
+                            'flex w-full items-start gap-3 px-4 py-3 text-start transition hover:bg-zinc-50 dark:hover:bg-zinc-800',
+                            'bg-zinc-100 dark:bg-zinc-800' => $conversationId === $conversation->id,
+                        ])
+                    >
+                        <flux:avatar :name="$conversation->user->name" size="sm" />
+
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="truncate text-sm font-medium text-zinc-900 dark:text-white">{{ $conversation->user->name }}</span>
+                                <span class="shrink-0 text-xs text-zinc-500">{{ $conversation->last_message_at?->diffForHumans(short: true) }}</span>
+                            </div>
+
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="truncate text-sm text-zinc-500">{{ \Illuminate\Support\Str::limit($conversation->last_body, 40) }}</span>
+
+                                @if ($conversation->unread_count > 0)
+                                    <flux:badge color="red" size="sm">{{ $conversation->unread_count }}</flux:badge>
+                                @endif
+                            </div>
+                        </div>
+                    </button>
+                @empty
+                    <div class="px-4 py-10 text-center text-sm text-zinc-500">
+                        {{ $search !== '' ? 'Tidak ada percakapan yang cocok.' : 'Belum ada pesan dari pelanggan.' }}
+                    </div>
+                @endforelse
+            </div>
+        </div>
+    </div>
+
+    {{-- Isi percakapan. Cara kerjanya sama dengan daftar di atas. --}}
+    <div @class([
+        'min-w-0 lg:col-span-2',
+        'hidden lg:block' => ! $this->selected,
+        'fixed inset-x-3 bottom-3 top-[4.5rem] z-[4] lg:static lg:z-auto' => $this->selected,
+    ])>
+        @if ($this->selected)
+            <div
+                wire:key="thread-{{ $this->selected->id }}"
+                class="flex h-full flex-col overflow-hidden rounded-xl border border-blue-100 bg-white lg:block lg:h-auto dark:border-zinc-700 dark:bg-zinc-900"
+            >
+                <div class="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-3 py-3 sm:gap-3 sm:px-5 sm:py-4 dark:border-zinc-700">
+                    <flux:button class="shrink-0 lg:hidden" size="sm" icon="arrow-left" variant="ghost" wire:click="close" aria-label="Kembali" />
+
+                    <flux:avatar class="shrink-0" :name="$this->selected->user->name" />
+
+                    <div class="min-w-0 flex-1">
+                        <flux:heading size="lg" class="truncate">{{ $this->selected->user->name }}</flux:heading>
+                        <flux:text class="truncate text-sm">{{ $this->selected->user->email }}</flux:text>
+                    </div>
+
+                    <flux:button
+                        class="shrink-0"
+                        size="sm"
+                        icon="user"
+                        :href="route('admin.users.show', $this->selected->user)"
+                        wire:navigate
+                        aria-label="Pelanggan"
+                    >
+                        <span class="hidden sm:inline">Pelanggan</span>
+                    </flux:button>
+                </div>
+
+                <div
+                    x-data
+                    x-init="
+                        const el = $el;
+                        el.scrollTop = el.scrollHeight;
+                        new MutationObserver(() => {
+                            if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+                                el.scrollTop = el.scrollHeight;
+                            }
+                        }).observe(el, { childList: true });
+                    "
+                    x-on:chat-scroll.window="$nextTick(() => $el.scrollTop = $el.scrollHeight)"
+                    class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5 lg:h-[28rem] lg:flex-none"
+                >
+                    @foreach ($this->messages as $message)
+                        <div
+                            wire:key="msg-{{ $message->id }}"
+                            @class(['flex', 'justify-end' => ! $message->is_from_customer])
+                        >
+                            <div class="min-w-0 max-w-[85%] sm:max-w-[80%]">
+                                <div @class([
+                                    'whitespace-pre-line rounded-2xl px-4 py-2 text-sm [overflow-wrap:anywhere]',
+                                    'rounded-bl-sm bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100' => $message->is_from_customer,
+                                    'rounded-br-sm bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' => ! $message->is_from_customer,
+                                ])>{{ $message->body }}</div>
+
+                                <div @class([
+                                    'mt-1 text-xs text-zinc-500',
+                                    'text-end' => ! $message->is_from_customer,
+                                ])>
+                                    {{ $message->created_at->format('d/m/Y H:i') }}
+                                    @unless ($message->is_from_customer)
+                                        &middot; {{ $message->read_at ? 'Dibaca' : 'Terkirim' }}
+                                    @endunless
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+
+                <form wire:submit="reply" class="shrink-0 border-t border-zinc-200 p-3 sm:p-4 dark:border-zinc-700" novalidate>
+                    <div class="flex items-end gap-2 sm:gap-3">
+                        <div class="min-w-0 flex-1">
+                            <flux:textarea
+                                wire:model="body"
+                                rows="2"
+                                resize="none"
+                                placeholder="Tulis balasan..."
+                                x-on:keydown.enter="if (! $event.shiftKey) { $event.preventDefault(); $wire.reply() }"
+                            />
+                        </div>
+
+                        <flux:button
+                            class="shrink-0"
+                            type="submit"
+                            variant="primary"
+                            icon="paper-airplane"
+                            wire:loading.attr="disabled"
+                            wire:target="reply"
+                            aria-label="Balas"
+                        >
+                            <span class="hidden sm:inline">Balas</span>
+                        </flux:button>
+                    </div>
+
+                    <flux:error name="body" class="mt-2" />
+                </form>
+            </div>
+        @else
+            <x-admin.panel>
+                <div class="flex h-64 flex-col items-center justify-center text-center">
+                    <flux:icon name="chat-bubble-left-right" class="size-10 text-zinc-400" />
+                    <flux:text class="mt-3">Pilih percakapan di sebelah kiri untuk mulai membalas.</flux:text>
+                </div>
+            </x-admin.panel>
+        @endif
+    </div>
+</div>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡commissions.blade.php =====
+
+<?php
+
+use App\Models\Order;
+use App\Models\SellerProfile;
+use App\Support\Rupiah;
+use App\Support\StoreSettings;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Layout('layouts.admin')] #[Title('Komisi')] class extends Component {
+    use WithPagination;
+
+    /** Filter daftar pesanan ke satu toko. */
+    #[Url]
+    public ?int $store = null;
+
+    public function filterStore(?int $id): void
+    {
+        $this->store = $id;
+        $this->resetPage();
+    }
+
+    /**
+     * Komisi per toko, dari pesanan yang sudah selesai (komisi sudah ditetapkan).
+     *
+     * @return list<array{id: int, name: string, orders: int, sales: int, commission: int}>
+     */
+    #[Computed]
+    public function stores(): array
+    {
+        $rows = Order::query()
+            ->toBase()
+            ->whereNotNull('seller_profile_id')
+            ->whereNotNull('commission_amount')
+            ->selectRaw('seller_profile_id, count(*) as orders, sum(total_amount) as sales, sum(commission_amount) as commission')
+            ->groupBy('seller_profile_id')
+            ->orderByDesc('commission')
+            ->get();
+
+        $names = SellerProfile::query()
+            ->whereIn('id', $rows->pluck('seller_profile_id'))
+            ->pluck('store_name', 'id');
+
+        return $rows->map(fn ($row): array => [
+            'id' => (int) $row->seller_profile_id,
+            'name' => (string) ($names[$row->seller_profile_id] ?? 'Toko dihapus'),
+            'orders' => (int) $row->orders,
+            'sales' => (int) $row->sales,
+            'commission' => (int) $row->commission,
+        ])->all();
+    }
+
+    #[Computed]
+    public function totalCommission(): int
+    {
+        return array_sum(array_column($this->stores, 'commission'));
+    }
+
+    /**
+     * @return LengthAwarePaginator<int, Order>
+     */
+    #[Computed]
+    public function orders(): LengthAwarePaginator
+    {
+        return Order::query()
+            ->with('seller')
+            ->whereNotNull('seller_profile_id')
+            ->whereNotNull('commission_amount')
+            ->when($this->store, fn ($query, $id) => $query->where('seller_profile_id', $id))
+            ->latest('id')
+            ->paginate(10);
+    }
+}; ?>
+
+<section class="w-full space-y-6">
+    <div class="grid gap-4 sm:grid-cols-3">
+        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Total komisi diterima</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ Rupiah::format($this->totalCommission) }}</div>
+            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">dari pesanan penjual yang selesai</div>
+        </div>
+
+        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Toko yang memberi komisi</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ count($this->stores) }}</div>
+            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">toko dengan pesanan selesai</div>
+        </div>
+
+        <a
+            href="{{ route('admin.store') }}"
+            wire:navigate
+            class="rounded-2xl border border-blue-100 bg-white p-5 transition hover:shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+        >
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Persentase komisi saat ini</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ StoreSettings::formatPercent(StoreSettings::commissionRate()) }}%</div>
+            <div class="mt-1 text-xs text-blue-700">Ubah di Pengaturan Toko &rarr;</div>
+        </a>
+    </div>
+
+    {{-- Per toko --}}
+    <x-admin.panel title="Komisi per toko" flush>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-blue-100 text-blue-900/60 dark:border-zinc-700 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Toko</th>
+                        <th class="px-5 py-3 font-medium">Pesanan selesai</th>
+                        <th class="px-5 py-3 font-medium">Penjualan</th>
+                        <th class="px-5 py-3 font-medium">Komisi</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-blue-50 dark:divide-zinc-700">
+                    @forelse ($this->stores as $row)
+                        <tr wire:key="store-{{ $row['id'] }}" @class(['bg-blue-50/60 dark:bg-zinc-800' => $store === $row['id']])>
+                            <td class="px-5 py-3 font-medium text-blue-950 dark:text-white">{{ $row['name'] }}</td>
+                            <td class="px-5 py-3">{{ $row['orders'] }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ Rupiah::format($row['sales']) }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap font-semibold text-green-600">{{ Rupiah::format($row['commission']) }}</td>
+                            <td class="px-5 py-3 text-end">
+                                <flux:button size="sm" wire:click="filterStore({{ $row['id'] }})">Lihat pesanan</flux:button>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="5" class="px-5 py-10 text-center text-zinc-500">Belum ada komisi. Komisi tercatat saat pesanan penjual selesai.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </x-admin.panel>
+
+    {{-- Per pesanan --}}
+    <x-admin.panel title="Pesanan berkomisi" flush>
+        @if ($store !== null)
+            <div class="flex items-center justify-between border-b border-blue-100 px-5 py-3 text-sm dark:border-zinc-700">
+                <span class="text-blue-900/70 dark:text-zinc-400">Menampilkan satu toko saja.</span>
+                <flux:button size="sm" variant="ghost" wire:click="filterStore(null)">Tampilkan semua</flux:button>
+            </div>
+        @endif
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-blue-100 text-blue-900/60 dark:border-zinc-700 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Pesanan</th>
+                        <th class="px-5 py-3 font-medium">Toko</th>
+                        <th class="px-5 py-3 font-medium">Total</th>
+                        <th class="px-5 py-3 font-medium">Persen</th>
+                        <th class="px-5 py-3 font-medium text-end">Komisi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-blue-50 dark:divide-zinc-700">
+                    @forelse ($this->orders as $order)
+                        <tr wire:key="order-{{ $order->id }}">
+                            <td class="px-5 py-3 font-medium text-blue-950 dark:text-white">{{ $order->order_number }}</td>
+                            <td class="px-5 py-3">{{ $order->seller?->store_name ?? '-' }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ Rupiah::format($order->total_amount) }}</td>
+                            <td class="px-5 py-3">{{ StoreSettings::formatPercent((float) $order->commission_rate) }}%</td>
+                            <td class="px-5 py-3 text-end font-semibold text-green-600">{{ Rupiah::format((int) $order->commission_amount) }}</td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="5" class="px-5 py-10 text-center text-zinc-500">Tidak ada pesanan berkomisi.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->orders->hasPages())
+            <div class="border-t border-blue-100 px-4 py-3 dark:border-zinc-700">
+                {{ $this->orders->links() }}
+            </div>
+        @endif
+    </x-admin.panel>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡dashboard.blade.php =====
+
+<?php
+
+use App\Enums\OrderStatus;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\User;
+use App\Support\Rupiah;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.admin')] #[Title('Dashboard')] class extends Component {
+    /**
+     * Rentang awal-akhir hari, $daysAgo hari sebelum hari ini.
+     *
+     * @return array{0: \Illuminate\Support\Carbon, 1: \Illuminate\Support\Carbon}
+     */
+    private function between(int $daysAgo): array
+    {
+        $day = now()->subDays($daysAgo);
+
+        return [$day->copy()->startOfDay(), $day->copy()->endOfDay()];
+    }
+
+    private function revenueOn(int $daysAgo): int
+    {
+        return (int) Order::query()
+            ->where('status', '!=', OrderStatus::Cancelled->value)
+            ->whereBetween('created_at', $this->between($daysAgo))
+            ->sum('total_amount');
+    }
+
+    private function ordersOn(int $daysAgo): int
+    {
+        return Order::query()
+            ->where('status', '!=', OrderStatus::Cancelled->value)
+            ->whereBetween('created_at', $this->between($daysAgo))
+            ->count();
+    }
+
+    private function customersOn(int $daysAgo): int
+    {
+        return User::query()
+            ->whereBetween('created_at', $this->between($daysAgo))
+            ->count();
+    }
+
+    private function soldOn(int $daysAgo): int
+    {
+        return (int) DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->where('orders.status', '!=', OrderStatus::Cancelled->value)
+            ->whereBetween('orders.created_at', $this->between($daysAgo))
+            ->sum('order_items.quantity');
+    }
+
+    /**
+     * @return array{text: string, tone: string}
+     */
+    private function delta(int $today, int $yesterday): array
+    {
+        if ($yesterday === 0) {
+            return [
+                'text' => $today > 0 ? 'Kemarin belum ada' : 'Sama seperti kemarin',
+                'tone' => 'flat',
+            ];
+        }
+
+        $percent = (int) round(($today - $yesterday) / $yesterday * 100);
+
+        return [
+            'text' => ($percent > 0 ? '+' : '').$percent.'% dari kemarin',
+            'tone' => $percent > 0 ? 'up' : ($percent < 0 ? 'down' : 'flat'),
+        ];
+    }
+
+    /**
+     * @return array<int, array{label: string, value: string, icon: string, change: string, tone: string}>
+     */
+    #[Computed]
+    public function cards(): array
+    {
+        $revenue = [$this->revenueOn(0), $this->revenueOn(1)];
+        $orders = [$this->ordersOn(0), $this->ordersOn(1)];
+        $customers = [$this->customersOn(0), $this->customersOn(1)];
+        $sold = [$this->soldOn(0), $this->soldOn(1)];
+
+        $revenueDelta = $this->delta($revenue[0], $revenue[1]);
+        $ordersDelta = $this->delta($orders[0], $orders[1]);
+        $customersDelta = $this->delta($customers[0], $customers[1]);
+        $soldDelta = $this->delta($sold[0], $sold[1]);
+
+        return [
+            ['label' => 'Pendapatan hari ini', 'value' => Rupiah::format($revenue[0]), 'icon' => 'banknotes', 'change' => $revenueDelta['text'], 'tone' => $revenueDelta['tone']],
+            ['label' => 'Pesanan baru', 'value' => (string) $orders[0], 'icon' => 'shopping-bag', 'change' => $ordersDelta['text'], 'tone' => $ordersDelta['tone']],
+            ['label' => 'Pelanggan baru', 'value' => (string) $customers[0], 'icon' => 'users', 'change' => $customersDelta['text'], 'tone' => $customersDelta['tone']],
+            ['label' => 'Produk terjual', 'value' => (string) $sold[0], 'icon' => 'cube', 'change' => $soldDelta['text'], 'tone' => $soldDelta['tone']],
+        ];
+    }
+
+    /**
+     * Nilai pesanan (tidak dibatalkan) per hari selama 7 hari terakhir.
+     *
+     * @return array<int, array{label: string, total: int, percent: int, top: bool}>
+     */
+    #[Computed]
+    public function weekly(): array
+    {
+        $totals = Order::query()
+            ->where('status', '!=', OrderStatus::Cancelled->value)
+            ->where('created_at', '>=', now()->subDays(6)->startOfDay())
+            ->selectRaw('DATE(created_at) as day, SUM(total_amount) as total')
+            ->groupBy('day')
+            ->pluck('total', 'day');
+
+        $names = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+        $days = [];
+
+        for ($i = 6; $i >= 0; $i--) {
+            $date = now()->subDays($i);
+
+            $days[] = [
+                'label' => $names[$date->dayOfWeekIso - 1],
+                'total' => (int) $totals->get($date->toDateString(), 0),
+            ];
+        }
+
+        $max = max(array_column($days, 'total'));
+
+        return array_map(fn (array $day) => [
+            'label' => $day['label'],
+            'total' => $day['total'],
+            'percent' => $max > 0 ? max(4, (int) round($day['total'] / $max * 100)) : 4,
+            'top' => $max > 0 && $day['total'] === $max,
+        ], $days);
+    }
+
+    /**
+     * @return array<int, array{product: Product, sold: int}>
+     */
+    #[Computed]
+    public function bestSellers(): array
+    {
+        $sales = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->where('orders.status', '!=', OrderStatus::Cancelled->value)
+            ->where('orders.created_at', '>=', now()->subDays(30))
+            ->whereNotNull('order_items.product_id')
+            ->selectRaw('order_items.product_id as product_id, SUM(order_items.quantity) as sold')
+            ->groupBy('order_items.product_id')
+            ->orderByDesc('sold')
+            ->limit(4)
+            ->get();
+
+        $products = Product::withTrashed()
+            ->with('category')
+            ->whereIn('id', $sales->pluck('product_id'))
+            ->get()
+            ->keyBy('id');
+
+        $rows = [];
+
+        foreach ($sales as $sale) {
+            $product = $products->get($sale->product_id);
+
+            if ($product) {
+                $rows[] = ['product' => $product, 'sold' => (int) $sale->sold];
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return Collection<int, Product>
+     */
+    #[Computed]
+    public function lowStock(): Collection
+    {
+        return Product::query()
+            ->with('category')
+            ->lowStock()
+            ->orderBy('stock')
+            ->limit(4)
+            ->get();
+    }
+
+    /**
+     * @return Collection<int, Order>
+     */
+    #[Computed]
+    public function recentOrders(): Collection
+    {
+        return Order::query()->latest()->limit(5)->get();
+    }
+}; ?>
+
+<section class="w-full space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+            <h1 class="text-3xl font-bold tracking-tight text-blue-950 dark:text-white">
+                Selamat datang, {{ \Illuminate\Support\Str::before(auth()->user()->name, ' ') }}
+            </h1>
+            <p class="mt-1 text-sm text-blue-900/70 dark:text-zinc-400">Ringkasan toko {{ config('app.name') }} hari ini.</p>
+        </div>
+
+        <a
+            href="{{ route('admin.products.create') }}"
+            wire:navigate
+            class="inline-flex items-center rounded-full bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800"
+        >
+            + Tambah produk
+        </a>
+    </div>
+
+    {{-- Kartu angka --}}
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        @foreach ($this->cards as $card)
+            <x-admin.stat-card
+                wire:key="card-{{ $loop->index }}"
+                :label="$card['label']"
+                :value="$card['value']"
+                :icon="$card['icon']"
+                :change="$card['change']"
+                :change-tone="$card['tone']"
+            />
+        @endforeach
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-3">
+        {{-- Grafik 7 hari --}}
+        <x-admin.panel title="Penjualan 7 hari terakhir" description="Nilai pesanan yang tidak dibatalkan." class="lg:col-span-2">
+            <div class="mt-4 flex items-end gap-3">
+                @foreach ($this->weekly as $day)
+                    <div class="flex flex-1 flex-col items-center gap-2" wire:key="day-{{ $loop->index }}" title="{{ \App\Support\Rupiah::format($day['total']) }}">
+                        <div class="flex h-44 w-full items-end">
+                            <div
+                                class="w-full rounded-t-lg {{ $day['top'] ? 'bg-blue-700' : 'bg-blue-100' }}"
+                                style="height: {{ $day['percent'] }}%"
+                            ></div>
+                        </div>
+                        <span class="text-xs text-blue-900/60 dark:text-zinc-400">{{ $day['label'] }}</span>
+                    </div>
+                @endforeach
+            </div>
+        </x-admin.panel>
+
+        {{-- Produk terlaris --}}
+        <x-admin.panel title="Produk terlaris" description="30 hari terakhir.">
+            @if (count($this->bestSellers) === 0)
+                <p class="mt-3 text-sm text-blue-900/60 dark:text-zinc-400">Belum ada penjualan.</p>
+            @else
+                <ul class="mt-4 space-y-4">
+                    @foreach ($this->bestSellers as $row)
+                        <li class="flex items-center gap-3" wire:key="best-{{ $row['product']->id }}">
+                            <div class="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-blue-50 dark:bg-zinc-800">
+                                @if ($row['product']->image_path)
+                                    <img src="{{ $row['product']->imageUrl() }}" alt="{{ $row['product']->name }}" class="size-full object-cover">
+                                @else
+                                    <flux:icon name="photo" class="size-6 text-blue-300" />
+                                @endif
+                            </div>
+
+                            <div class="min-w-0 flex-1">
+                                <div class="truncate font-medium text-blue-950 dark:text-white">{{ $row['product']->name }}</div>
+                                <div class="text-sm text-blue-900/60 dark:text-zinc-400">{{ $row['sold'] }} terjual</div>
+                            </div>
+                        </li>
+                    @endforeach
+                </ul>
+            @endif
+        </x-admin.panel>
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-3">
+        {{-- Pesanan terbaru --}}
+        <x-admin.panel title="Pesanan terbaru" flush class="lg:col-span-2">
+            <x-slot:action>
+                <a href="{{ route('admin.orders.index') }}" wire:navigate class="text-sm font-medium text-blue-700 hover:underline">Lihat semua</a>
+            </x-slot:action>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="border-b border-blue-100 text-blue-900/60 dark:border-zinc-700 dark:text-zinc-400">
+                        <tr>
+                            <th class="px-5 py-3 font-medium">Pesanan</th>
+                            <th class="px-5 py-3 font-medium">Pelanggan</th>
+                            <th class="px-5 py-3 font-medium">Total</th>
+                            <th class="px-5 py-3 font-medium">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-blue-50 dark:divide-zinc-700">
+                        @forelse ($this->recentOrders as $order)
+                            <tr wire:key="order-{{ $order->id }}">
+                                <td class="px-5 py-3 font-medium text-blue-950 dark:text-white">
+                                    <a href="{{ route('admin.orders.show', $order) }}" wire:navigate class="hover:underline">{{ $order->order_number }}</a>
+                                </td>
+                                <td class="px-5 py-3">{{ $order->recipient_name }}</td>
+                                <td class="px-5 py-3">{{ \App\Support\Rupiah::format($order->total_amount) }}</td>
+                                <td class="px-5 py-3">
+                                    <flux:badge :color="$order->status->color()" size="sm">{{ $order->status->label() }}</flux:badge>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="4" class="px-5 py-8 text-center text-zinc-500">Belum ada pesanan.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </x-admin.panel>
+
+        {{-- Stok menipis --}}
+        <x-admin.panel title="Stok menipis">
+            <x-slot:action>
+                <a href="{{ route('admin.products.index') }}" wire:navigate class="text-sm font-medium text-blue-700 hover:underline">Lihat semua</a>
+            </x-slot:action>
+
+            @if ($this->lowStock->isEmpty())
+                <p class="mt-3 text-sm text-blue-900/60 dark:text-zinc-400">Semua stok masih aman.</p>
+            @else
+                <ul class="mt-4 space-y-4">
+                    @foreach ($this->lowStock as $product)
+                        <li class="flex items-center gap-3" wire:key="low-{{ $product->id }}">
+                            <div class="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-blue-50 dark:bg-zinc-800">
+                                @if ($product->image_path)
+                                    <img src="{{ $product->imageUrl() }}" alt="{{ $product->name }}" class="size-full object-cover">
+                                @else
+                                    <flux:icon name="photo" class="size-6 text-blue-300" />
+                                @endif
+                            </div>
+
+                            <div class="min-w-0 flex-1">
+                                <div class="truncate font-medium text-blue-950 dark:text-white">{{ $product->name }}</div>
+                                <div class="truncate text-sm text-blue-900/60 dark:text-zinc-400">{{ $product->category?->name }}</div>
+                            </div>
+
+                            @if ($product->isOutOfStock())
+                                <flux:badge color="red" size="sm">Habis</flux:badge>
+                            @else
+                                <flux:badge color="amber" size="sm">Sisa {{ $product->stock }}</flux:badge>
+                            @endif
+                        </li>
+                    @endforeach
+                </ul>
+            @endif
+        </x-admin.panel>
+    </div>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡faqs.blade.php =====
+
+<?php
+
+use App\Models\Faq;
+use Flux\Flux;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.admin')] #[Title('FAQ')] class extends Component {
+    #[Locked]
+    public ?int $editingId = null;
+
+    #[Locked]
+    public ?int $deletingId = null;
+
+    public string $question = '';
+
+    public string $answer = '';
+
+    public bool $isPublished = true;
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    protected function rules(): array
+    {
+        return [
+            'question' => ['required', 'string', 'max:255'],
+            'answer' => ['required', 'string', 'max:2000'],
+            'isPublished' => ['boolean'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function validationAttributes(): array
+    {
+        return [
+            'question' => 'Pertanyaan',
+            'answer' => 'Jawaban',
+        ];
+    }
+
+    /**
+     * @return Collection<int, Faq>
+     */
+    #[Computed]
+    public function faqs(): Collection
+    {
+        return Faq::query()->orderBy('sort_order')->orderBy('id')->get();
+    }
+
+    #[Computed]
+    public function deleting(): ?Faq
+    {
+        return $this->deletingId ? Faq::find($this->deletingId) : null;
+    }
+
+    protected function resetForm(): void
+    {
+        $this->reset(['question', 'answer', 'editingId']);
+        $this->isPublished = true;
+        $this->resetValidation();
+    }
+
+    public function create(): void
+    {
+        $this->resetForm();
+
+        Flux::modal('faq-form')->show();
+    }
+
+    public function edit(int $id): void
+    {
+        $faq = Faq::findOrFail($id);
+
+        $this->resetForm();
+
+        $this->editingId = $faq->id;
+        $this->question = $faq->question;
+        $this->answer = $faq->answer;
+        $this->isPublished = $faq->is_published;
+
+        Flux::modal('faq-form')->show();
+    }
+
+    public function save(): void
+    {
+        $this->question = trim($this->question);
+        $this->answer = trim($this->answer);
+
+        $this->validate();
+
+        $faq = $this->editingId !== null ? Faq::findOrFail($this->editingId) : new Faq();
+
+        $faq->fill([
+            'question' => $this->question,
+            'answer' => $this->answer,
+            'is_published' => $this->isPublished,
+        ]);
+
+        if (! $faq->exists) {
+            $faq->sort_order = (int) Faq::query()->max('sort_order') + 1;
+        }
+
+        $faq->save();
+
+        Flux::modal('faq-form')->close();
+        Flux::toast(variant: 'success', text: 'FAQ berhasil disimpan.');
+
+        $this->resetForm();
+    }
+
+    public function toggle(int $id): void
+    {
+        $faq = Faq::findOrFail($id);
+
+        $faq->update(['is_published' => ! $faq->is_published]);
+    }
+
+    public function move(int $id, string $direction): void
+    {
+        if (! in_array($direction, ['up', 'down'], true)) {
+            return;
+        }
+
+        DB::transaction(function () use ($id, $direction): void {
+            $ids = array_map(
+                'intval',
+                Faq::query()->orderBy('sort_order')->orderBy('id')->lockForUpdate()->pluck('id')->all(),
+            );
+
+            $index = array_search($id, $ids, true);
+
+            if ($index === false) {
+                return;
+            }
+
+            $target = $direction === 'up' ? $index - 1 : $index + 1;
+
+            if (! isset($ids[$target])) {
+                return;
+            }
+
+            [$ids[$index], $ids[$target]] = [$ids[$target], $ids[$index]];
+
+            foreach ($ids as $position => $faqId) {
+                Faq::query()->whereKey($faqId)->update(['sort_order' => $position]);
+            }
+        });
+    }
+
+    public function confirmDelete(int $id): void
+    {
+        $this->deletingId = $id;
+
+        Flux::modal('delete-faq')->show();
+    }
+
+    public function delete(): void
+    {
+        $faq = $this->deleting;
+
+        if ($faq !== null) {
+            $faq->delete();
+
+            Flux::toast(variant: 'success', text: 'FAQ berhasil dihapus.');
+        }
+
+        $this->deletingId = null;
+        Flux::modal('delete-faq')->close();
+    }
+}; ?>
+
+<section class="w-full">
+    <x-admin.panel flush>
+        <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
+            <flux:text>
+                {{ $this->faqs->count() }} pertanyaan. Halaman FAQ toko menampilkan yang berstatus tampil, sesuai urutan di bawah.
+            </flux:text>
+
+            <flux:button class="sm:ms-auto" variant="primary" icon="plus" wire:click="create">
+                Tambah FAQ
+            </flux:button>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Urutan</th>
+                        <th class="px-5 py-3 font-medium">Pertanyaan</th>
+                        <th class="px-5 py-3 font-medium">Status</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                    @forelse ($this->faqs as $faq)
+                        <tr wire:key="faq-{{ $faq->id }}">
+                            <td class="px-5 py-3">
+                                <div class="flex gap-1">
+                                    <flux:button size="xs" icon="chevron-up" :disabled="$loop->first" wire:click="move({{ $faq->id }}, 'up')" aria-label="Naikkan" />
+                                    <flux:button size="xs" icon="chevron-down" :disabled="$loop->last" wire:click="move({{ $faq->id }}, 'down')" aria-label="Turunkan" />
+                                </div>
+                            </td>
+                            <td class="px-5 py-3">
+                                <div class="max-w-xl">
+                                    <div class="font-medium text-zinc-900 dark:text-white">{{ $faq->question }}</div>
+                                    <div class="line-clamp-2 text-zinc-500">{{ $faq->answer }}</div>
+                                </div>
+                            </td>
+                            <td class="px-5 py-3">
+                                <flux:badge :color="$faq->is_published ? 'green' : 'zinc'" size="sm">
+                                    {{ $faq->is_published ? 'Tampil' : 'Disembunyikan' }}
+                                </flux:badge>
+                            </td>
+                            <td class="px-5 py-3">
+                                <div class="flex justify-end gap-2">
+                                    <flux:button size="sm" wire:click="toggle({{ $faq->id }})">
+                                        {{ $faq->is_published ? 'Sembunyikan' : 'Tampilkan' }}
+                                    </flux:button>
+                                    <flux:button size="sm" icon="pencil-square" wire:click="edit({{ $faq->id }})">Edit</flux:button>
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $faq->id }})">Hapus</flux:button>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="4" class="px-5 py-10 text-center text-zinc-500">Belum ada FAQ.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </x-admin.panel>
+
+    {{-- Modal tambah / ubah --}}
+    <flux:modal name="faq-form" class="w-full max-w-xl">
+        <form wire:submit="save" class="space-y-5" novalidate>
+            <flux:heading size="lg">{{ $editingId ? 'Ubah FAQ' : 'Tambah FAQ' }}</flux:heading>
+
+            <flux:input wire:model="question" label="Pertanyaan" placeholder="Contoh: Berapa lama pengiriman?" />
+
+            <flux:textarea wire:model="answer" label="Jawaban" rows="6" placeholder="Tulis jawaban yang jelas dan singkat." />
+
+            <flux:switch wire:model="isPublished" label="Tampilkan di halaman FAQ" />
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button type="submit" variant="primary">Simpan</flux:button>
+            </div>
+        </form>
+    </flux:modal>
+
+    {{-- Modal konfirmasi hapus --}}
+    <flux:modal name="delete-faq" class="max-w-md">
+        <div class="space-y-6">
+            <div>
+                <flux:heading size="lg">Hapus FAQ?</flux:heading>
+                <flux:text class="mt-2">
+                    Pertanyaan <strong>{{ $this->deleting?->question }}</strong> akan dihapus permanen.
+                </flux:text>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button variant="danger" wire:click="delete">Ya, Hapus</flux:button>
+            </div>
+        </div>
+    </flux:modal>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡sellers.blade.php =====
+
+<?php
+
+use App\Enums\OrderStatus;
+use App\Enums\SellerStatus;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\SellerProfile;
+use App\Services\SellerService;
+use App\Support\StoreSettings;
+use Flux\Flux;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Layout('layouts.admin')] #[Title('Penjual')] class extends Component {
+    use WithPagination;
+
+    #[Url]
+    public string $status = 'pending';
+
+    #[Locked]
+    public ?int $targetId = null;
+
+    /** 'reject' atau 'suspend' */
+    #[Locked]
+    public string $noteAction = '';
+
+    public string $note = '';
+
+    public function updatedStatus(): void
+    {
+        $this->resetPage();
+    }
+
+    /**
+     * @return LengthAwarePaginator<int, SellerProfile>
+     */
+    #[Computed]
+    public function profiles(): LengthAwarePaginator
+    {
+        $filter = SellerStatus::tryFrom($this->status);
+
+        return SellerProfile::query()
+            ->with('user')
+            ->when($filter, fn ($query) => $query->where('status', $filter->value))
+            ->latest('id')
+            ->paginate(10);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    #[Computed]
+    public function counts(): array
+    {
+        return SellerProfile::query()
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status')
+            ->map(fn ($total) => (int) $total)
+            ->all();
+    }
+
+    /**
+     * Jumlah produk, jumlah pesanan (tanpa yang dibatalkan), penjualan (pesanan Selesai)
+     * dan komisi yang sudah ditetapkan untuk toko-toko yang tampil di halaman ini.
+     *
+     * @return array{products: array<int, int>, orders: array<int, int>, sales: array<int, int>, commission: array<int, int>}
+     */
+    #[Computed]
+    public function stats(): array
+    {
+        $ids = $this->profiles->pluck('id')->all();
+
+        $products = Product::query()
+            ->whereIn('seller_profile_id', $ids)
+            ->toBase()
+            ->selectRaw('seller_profile_id, count(*) as total')
+            ->groupBy('seller_profile_id')
+            ->pluck('total', 'seller_profile_id');
+
+        $orders = Order::query()
+            ->whereIn('seller_profile_id', $ids)
+            ->where('status', '!=', OrderStatus::Cancelled->value)
+            ->toBase()
+            ->selectRaw('seller_profile_id, count(*) as total')
+            ->groupBy('seller_profile_id')
+            ->pluck('total', 'seller_profile_id');
+
+        $sales = Order::query()
+            ->whereIn('seller_profile_id', $ids)
+            ->where('status', OrderStatus::Completed->value)
+            ->toBase()
+            ->selectRaw('seller_profile_id, sum(total_amount) as total, sum(commission_amount) as commission')
+            ->groupBy('seller_profile_id')
+            ->get();
+
+        return [
+            'products' => $products->map(fn ($value) => (int) $value)->all(),
+            'orders' => $orders->map(fn ($value) => (int) $value)->all(),
+            'sales' => $sales->pluck('total', 'seller_profile_id')->map(fn ($value) => (int) $value)->all(),
+            'commission' => $sales->pluck('commission', 'seller_profile_id')->map(fn ($value) => (int) $value)->all(),
+        ];
+    }
+
+    /**
+     * Seluruh komisi yang sudah ditetapkan, dari semua toko.
+     */
+    #[Computed]
+    public function totalCommission(): int
+    {
+        return (int) Order::query()
+            ->where('status', OrderStatus::Completed->value)
+            ->sum('commission_amount');
+    }
+
+    public function approve(int $id): void
+    {
+        $this->perform($id, fn (SellerService $service, SellerProfile $profile) => $service->approve($profile), 'Penjual disetujui.');
+    }
+
+    public function reinstate(int $id): void
+    {
+        $this->perform($id, fn (SellerService $service, SellerProfile $profile) => $service->reinstate($profile), 'Penjual diaktifkan kembali.');
+    }
+
+    public function openNote(int $id, string $action): void
+    {
+        if (! in_array($action, ['reject', 'suspend'], true)) {
+            return;
+        }
+
+        $this->targetId = $id;
+        $this->noteAction = $action;
+        $this->note = '';
+        $this->resetValidation();
+
+        Flux::modal('seller-note')->show();
+    }
+
+    public function submitNote(): void
+    {
+        $this->validate(
+            ['note' => ['required', 'string', 'min:5', 'max:255']],
+            [],
+            ['note' => 'alasan'],
+        );
+
+        if ($this->targetId === null) {
+            return;
+        }
+
+        $note = trim($this->note);
+
+        if ($this->noteAction === 'suspend') {
+            $this->perform($this->targetId, fn (SellerService $service, SellerProfile $profile) => $service->suspend($profile, $note), 'Penjual ditangguhkan.');
+        } else {
+            $this->perform($this->targetId, fn (SellerService $service, SellerProfile $profile) => $service->reject($profile, $note), 'Pengajuan ditolak.');
+        }
+
+        Flux::modal('seller-note')->close();
+        $this->reset(['targetId', 'noteAction', 'note']);
+    }
+
+    private function perform(int $id, \Closure $action, string $success): void
+    {
+        try {
+            $action(app(SellerService::class), SellerProfile::findOrFail($id));
+        } catch (\InvalidArgumentException $e) {
+            unset($this->profiles, $this->counts, $this->stats);
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        }
+
+        unset($this->profiles, $this->counts, $this->stats);
+        Flux::toast(variant: 'success', text: $success);
+    }
+}; ?>
+
+<section class="w-full space-y-6">
+    {{-- Ringkasan komisi --}}
+    <div class="grid gap-4 sm:grid-cols-2">
+        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Total komisi diterima</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->totalCommission) }}</div>
+            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">dari pesanan penjual yang selesai</div>
+        </div>
+
+        <a
+            href="{{ route('admin.store') }}"
+            wire:navigate
+            class="rounded-2xl border border-blue-100 bg-white p-5 transition hover:shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+        >
+            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Persentase komisi saat ini</div>
+            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ StoreSettings::formatPercent(StoreSettings::commissionRate()) }}%</div>
+            <div class="mt-1 text-xs text-blue-700">Ubah di Pengaturan Toko &rarr;</div>
+        </a>
+    </div>
+
+    {{-- Tab status --}}
+    <div class="flex flex-wrap gap-2">
+        @foreach ([['pending', 'Menunggu'], ['approved', 'Disetujui'], ['rejected', 'Ditolak'], ['suspended', 'Ditangguhkan'], ['all', 'Semua']] as [$value, $label])
+            <button
+                type="button"
+                wire:key="tab-{{ $value }}"
+                wire:click="$set('status', '{{ $value }}')"
+                @class([
+                    'rounded-full border px-4 py-2 text-sm font-medium transition',
+                    'border-blue-700 bg-blue-700 text-white' => $status === $value,
+                    'border-blue-200 bg-white text-blue-950 hover:bg-blue-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-white' => $status !== $value,
+                ])
+            >
+                {{ $label }}
+                <span class="ms-1 opacity-70">{{ $value === 'all' ? array_sum($this->counts) : ($this->counts[$value] ?? 0) }}</span>
+            </button>
+        @endforeach
+    </div>
+
+    <x-admin.panel flush>
+        @php($stats = $this->stats)
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-blue-100 text-blue-900/60 dark:border-zinc-700 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Toko</th>
+                        <th class="px-5 py-3 font-medium">Pemilik</th>
+                        <th class="px-5 py-3 font-medium">Produk</th>
+                        <th class="px-5 py-3 font-medium">Pesanan</th>
+                        <th class="px-5 py-3 font-medium">Penjualan</th>
+                        <th class="px-5 py-3 font-medium">Komisi</th>
+                        <th class="px-5 py-3 font-medium">Diajukan</th>
+                        <th class="px-5 py-3 font-medium">Status</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-blue-50 dark:divide-zinc-700">
+                    @forelse ($this->profiles as $profile)
+                        <tr wire:key="seller-{{ $profile->id }}">
+                            <td class="max-w-xs px-5 py-3">
+                                <div class="font-medium text-blue-950 dark:text-white">{{ $profile->store_name }}</div>
+                                <div class="text-xs text-zinc-500">{{ $profile->phone }}</div>
+                                <div class="mt-1 line-clamp-2 text-xs text-blue-900/70 dark:text-zinc-400">{{ $profile->description }}</div>
+                            </td>
+                            <td class="px-5 py-3">
+                                <div>{{ $profile->user->name }}</div>
+                                <div class="text-xs text-zinc-500">{{ $profile->user->email }}</div>
+                            </td>
+                            <td class="px-5 py-3">{{ $stats['products'][$profile->id] ?? 0 }}</td>
+                            <td class="px-5 py-3">{{ $stats['orders'][$profile->id] ?? 0 }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ \App\Support\Rupiah::format($stats['sales'][$profile->id] ?? 0) }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ \App\Support\Rupiah::format($stats['commission'][$profile->id] ?? 0) }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $profile->created_at?->format('d/m/Y H:i') }}</td>
+                            <td class="px-5 py-3">
+                                <flux:badge :color="$profile->status->color()" size="sm">{{ $profile->status->label() }}</flux:badge>
+                                @if ($profile->status_note)
+                                    <div class="mt-1 max-w-[14rem] text-xs text-zinc-500">{{ $profile->status_note }}</div>
+                                @endif
+                            </td>
+                            <td class="px-5 py-3 text-end whitespace-nowrap">
+                                <div class="flex justify-end gap-2">
+                                    @if ($profile->status === \App\Enums\SellerStatus::Pending || $profile->status === \App\Enums\SellerStatus::Rejected)
+                                        <flux:button size="sm" variant="primary" wire:click="approve({{ $profile->id }})">Setujui</flux:button>
+                                    @endif
+
+                                    @if ($profile->status === \App\Enums\SellerStatus::Pending)
+                                        <flux:button size="sm" variant="danger" wire:click="openNote({{ $profile->id }}, 'reject')">Tolak</flux:button>
+                                    @endif
+
+                                    @if ($profile->status === \App\Enums\SellerStatus::Approved)
+                                        <flux:button size="sm" wire:click="openNote({{ $profile->id }}, 'suspend')">Tangguhkan</flux:button>
+                                    @endif
+
+                                    @if ($profile->status === \App\Enums\SellerStatus::Suspended)
+                                        <flux:button size="sm" wire:click="reinstate({{ $profile->id }})">Aktifkan kembali</flux:button>
+                                    @endif
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="9" class="px-5 py-10 text-center text-zinc-500">Tidak ada data penjual.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->profiles->hasPages())
+            <div class="border-t border-blue-100 px-4 py-3 dark:border-zinc-700">
+                {{ $this->profiles->links() }}
+            </div>
+        @endif
+    </x-admin.panel>
+
+    <flux:modal name="seller-note" class="w-full md:w-[28rem]">
+        <form wire:submit="submitNote" class="space-y-5" novalidate>
+            <div>
+                <flux:heading size="lg">{{ $noteAction === 'suspend' ? 'Tangguhkan penjual' : 'Tolak pengajuan' }}</flux:heading>
+                <flux:text class="mt-2">Alasan ini akan terlihat oleh pemilik toko.</flux:text>
+            </div>
+
+            <flux:textarea wire:model="note" label="Alasan" rows="3" />
+
+            <div class="flex justify-end gap-3">
+                <flux:modal.close>
+                    <flux:button variant="ghost">Batal</flux:button>
+                </flux:modal.close>
+                <flux:button type="submit" variant="danger">{{ $noteAction === 'suspend' ? 'Tangguhkan' : 'Tolak' }}</flux:button>
+            </div>
+        </form>
+    </flux:modal>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡store-settings.blade.php =====
+
+<?php
+
+use App\Support\StoreSettings;
+use Flux\Flux;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Livewire\WithFileUploads;
+
+new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Component {
+    use WithFileUploads;
+
+    public string $name = '';
+
+    public ?TemporaryUploadedFile $logo = null;
+
+    public string $commissionRate = '0';
+
+    public string $referralDiscountRate = '0';
+
+    public string $affiliatePointRate = '0';
+
+    public bool $promoEnabled = true;
+
+    public string $promoText = '';
+
+    public string $promoLink = '';
+
+    public string $footerAbout = '';
+
+    public string $footerEmail = '';
+
+    public string $footerPhone = '';
+
+    public string $footerAddress = '';
+
+    public string $footerCopyright = '';
+
+    public function mount(): void
+    {
+        $this->name = StoreSettings::name();
+
+        $this->commissionRate = StoreSettings::formatPercent(StoreSettings::commissionRate(), '.');
+        $this->referralDiscountRate = StoreSettings::formatPercent(StoreSettings::referralDiscountRate(), '.');
+        $this->affiliatePointRate = StoreSettings::formatPercent(StoreSettings::affiliatePointRate(), '.');
+
+        $this->promoEnabled = StoreSettings::promoEnabled();
+        $this->promoText = StoreSettings::promoText();
+        $this->promoLink = StoreSettings::get('promo_link') ?? '';
+
+        $this->footerAbout = StoreSettings::footerAbout();
+        $this->footerEmail = StoreSettings::get('footer_email') ?? '';
+        $this->footerPhone = StoreSettings::get('footer_phone') ?? '';
+        $this->footerAddress = StoreSettings::get('footer_address') ?? '';
+        $this->footerCopyright = StoreSettings::get('footer_copyright') ?? '';
+    }
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    protected function rules(): array
+    {
+        return [
+            'name' => ['required', 'string', 'min:2', 'max:60'],
+            'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+            'commissionRate' => ['nullable', 'numeric', 'min:0', 'max:50', 'decimal:0,2'],
+            'referralDiscountRate' => ['nullable', 'numeric', 'min:0', 'max:20', 'decimal:0,2'],
+            'affiliatePointRate' => ['nullable', 'numeric', 'min:0', 'max:50', 'decimal:0,2'],
+            'promoEnabled' => ['boolean'],
+            'promoText' => [Rule::requiredIf(fn () => $this->promoEnabled), 'nullable', 'string', 'max:150'],
+            // Hanya http/https, supaya tautan berbahaya seperti javascript: ditolak.
+            'promoLink' => ['nullable', 'url:http,https', 'max:255'],
+            'footerAbout' => ['nullable', 'string', 'max:300'],
+            'footerEmail' => ['nullable', 'email', 'max:100'],
+            'footerPhone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\-\s()]+$/'],
+            'footerAddress' => ['nullable', 'string', 'max:200'],
+            'footerCopyright' => ['nullable', 'string', 'max:150'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function validationAttributes(): array
+    {
+        return [
+            'name' => 'nama toko',
+            'logo' => 'logo',
+            'commissionRate' => 'komisi',
+            'referralDiscountRate' => 'diskon referral',
+            'affiliatePointRate' => 'poin affiliate',
+            'promoText' => 'teks promo',
+            'promoLink' => 'tautan promo',
+            'footerAbout' => 'deskripsi toko',
+            'footerEmail' => 'email',
+            'footerPhone' => 'telepon',
+            'footerAddress' => 'alamat',
+            'footerCopyright' => 'teks hak cipta',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function messages(): array
+    {
+        return [
+            'footerPhone.regex' => 'Telepon hanya boleh berisi angka, spasi, +, -, dan tanda kurung.',
+            'promoLink.url' => 'Tautan promo harus diawali http:// atau https://.',
+            'commissionRate.decimal' => 'Komisi maksimal dua angka di belakang koma.',
+            'commissionRate.max' => 'Komisi maksimal 50%.',
+            'referralDiscountRate.decimal' => 'Diskon referral maksimal dua angka di belakang koma.',
+            'referralDiscountRate.max' => 'Diskon referral maksimal 20%.',
+            'affiliatePointRate.decimal' => 'Poin affiliate maksimal dua angka di belakang koma.',
+            'affiliatePointRate.max' => 'Poin affiliate maksimal 50%.',
+        ];
+    }
+
+    #[Computed]
+    public function logoUrl(): ?string
+    {
+        return StoreSettings::logoUrl();
+    }
+
+    public function updatedLogo(): void
+    {
+        $this->validateOnly('logo');
+    }
+
+    /**
+     * Persentase boleh diketik dengan koma (2,5); disimpan sebagai titik.
+     */
+    private function normalizeRate(string $value): string
+    {
+        return str_replace(',', '.', trim($value));
+    }
+
+    private function storeRate(string $value): string
+    {
+        return $value === '' ? '0' : (string) (float) $value;
+    }
+
+    public function save(): void
+    {
+        $this->commissionRate = $this->normalizeRate($this->commissionRate);
+        $this->referralDiscountRate = $this->normalizeRate($this->referralDiscountRate);
+        $this->affiliatePointRate = $this->normalizeRate($this->affiliatePointRate);
+
+        $this->validate();
+
+        $path = StoreSettings::logoPath();
+
+        if ($this->logo) {
+            $newPath = $this->logo->store('store', 'public');
+
+            if ($newPath === false) {
+                $this->addError('logo', 'Logo gagal disimpan. Coba lagi.');
+
+                return;
+            }
+
+            if ($path) {
+                Storage::disk('public')->delete($path);
+            }
+
+            $path = $newPath;
+        }
+
+        $clean = fn (string $value): ?string => filled(trim($value)) ? trim($value) : null;
+
+        StoreSettings::put([
+            'store_name' => trim($this->name),
+            'store_logo' => $path,
+            'commission_rate' => $this->storeRate($this->commissionRate),
+            'referral_discount_rate' => $this->storeRate($this->referralDiscountRate),
+            'affiliate_point_rate' => $this->storeRate($this->affiliatePointRate),
+            'promo_enabled' => $this->promoEnabled ? '1' : '0',
+            'promo_text' => $clean($this->promoText),
+            'promo_link' => $clean($this->promoLink),
+            'footer_about' => $clean($this->footerAbout),
+            'footer_email' => $clean($this->footerEmail),
+            'footer_phone' => $clean($this->footerPhone),
+            'footer_address' => $clean($this->footerAddress),
+            'footer_copyright' => $clean($this->footerCopyright),
+        ]);
+
+        $this->reset('logo');
+
+        Flux::toast(variant: 'success', text: 'Pengaturan toko disimpan.');
+
+        // Muat ulang agar layout (sidebar, judul tab) memakai nama dan logo baru.
+        $this->redirectRoute('admin.store', navigate: true);
+    }
+
+    public function removeLogo(): void
+    {
+        $path = StoreSettings::logoPath();
+
+        if ($path) {
+            Storage::disk('public')->delete($path);
+        }
+
+        StoreSettings::put(['store_logo' => null]);
+
+        $this->reset('logo');
+
+        Flux::toast(variant: 'success', text: 'Logo toko dihapus.');
+
+        $this->redirectRoute('admin.store', navigate: true);
+    }
+}; ?>
+
+<section class="w-full max-w-2xl">
+    <form wire:submit="save" novalidate class="space-y-6">
+        <x-admin.panel title="Identitas toko" description="Nama dan logo tampil di toko, checkout, dashboard, dan judul tab browser.">
+            <div class="mt-5 space-y-6">
+                <flux:input wire:model.live.debounce.300ms="name" label="Nama toko" type="text" maxlength="60" />
+
+                <div>
+                    <flux:label>Logo toko</flux:label>
+
+                    <div class="mt-2 flex items-center gap-4">
+                        <div class="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-blue-100 bg-white dark:border-zinc-700">
+                            @if ($logo && ! $errors->has('logo'))
+                                <img src="{{ $logo->temporaryUrl() }}" alt="Pratinjau logo" class="size-full object-contain">
+                            @elseif ($this->logoUrl)
+                                <img src="{{ $this->logoUrl }}" alt="Logo toko saat ini" class="size-full object-contain">
+                            @else
+                                <flux:icon name="photo" class="size-8 text-blue-300" />
+                            @endif
+                        </div>
+
+                        <div class="space-y-2">
+                            <input
+                                type="file"
+                                wire:model="logo"
+                                accept="image/png,image/jpeg,image/webp"
+                                class="block w-full text-sm text-blue-900/80 file:me-3 file:rounded-full file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-sm file:font-medium file:text-blue-800 hover:file:bg-blue-100 dark:text-zinc-300"
+                            >
+
+                            <p class="text-xs text-blue-900/60 dark:text-zinc-400">JPG, PNG, atau WebP, maksimal 2 MB. Bentuk persegi paling cocok.</p>
+
+                            @if ($this->logoUrl)
+                                <button
+                                    type="button"
+                                    wire:click="removeLogo"
+                                    wire:confirm="Hapus logo toko?"
+                                    class="text-sm font-medium text-red-600 hover:underline"
+                                >
+                                    Hapus logo
+                                </button>
+                            @endif
+                        </div>
+                    </div>
+
+                    <div wire:loading wire:target="logo" class="mt-2 text-sm text-blue-900/60">Mengunggah...</div>
+
+                    <flux:error name="logo" />
+                </div>
+
+                <div class="rounded-xl bg-blue-50 p-4 dark:bg-zinc-800">
+                    <div class="mb-2 text-xs font-medium uppercase tracking-wider text-blue-900/60 dark:text-zinc-400">Pratinjau</div>
+
+                    <div class="flex items-center gap-2">
+                        @if ($logo && ! $errors->has('logo'))
+                            <img src="{{ $logo->temporaryUrl() }}" alt="" class="size-8 rounded-md object-contain">
+                        @elseif ($this->logoUrl)
+                            <img src="{{ $this->logoUrl }}" alt="" class="size-8 rounded-md object-contain">
+                        @endif
+
+                        <span class="text-xl font-bold tracking-tight text-blue-800 dark:text-blue-400">{{ filled($name) ? $name : '...' }}</span>
+                    </div>
+                </div>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Komisi penjual" description="Potongan untuk toko dari setiap pesanan penjual yang sudah Selesai. Pesanan toko sendiri tidak dikenai komisi.">
+            <div class="mt-5 space-y-3">
+                <flux:input
+                    wire:model="commissionRate"
+                    label="Persentase komisi (%)"
+                    type="text"
+                    inputmode="decimal"
+                    placeholder="0"
+                    class:input="max-w-40"
+                />
+
+                <p class="text-xs text-blue-900/60 dark:text-zinc-400">
+                    Isi 0 untuk tanpa komisi, maksimal 50, boleh dua angka di belakang koma (misalnya 2,5).
+                    Dihitung dari total pesanan setelah voucher. Perubahan hanya berlaku untuk pesanan yang selesai sesudahnya;
+                    pesanan yang sudah selesai tetap memakai persentase saat itu.
+                </p>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Affiliate" description="Kode referral buatan affiliate: pembeli yang memakainya mendapat diskon, dan affiliate mendapat poin.">
+            <div class="mt-5 space-y-5">
+                <div class="space-y-2">
+                    <flux:input
+                        wire:model="referralDiscountRate"
+                        label="Diskon untuk pembeli (%)"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="0"
+                        class:input="max-w-40"
+                    />
+
+                    <p class="text-xs text-blue-900/60 dark:text-zinc-400">
+                        Dipotong dari total pesanan setelah voucher. Maksimal 20, isi 0 bila pembeli tidak perlu mendapat diskon.
+                        Diskon ditanggung toko yang menjual barangnya, seperti voucher.
+                    </p>
+                </div>
+
+                <div class="space-y-2">
+                    <flux:input
+                        wire:model="affiliatePointRate"
+                        label="Poin untuk affiliate (% dari total pesanan)"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="0"
+                        class:input="max-w-40"
+                    />
+
+                    <p class="text-xs text-blue-900/60 dark:text-zinc-400">
+                        Maksimal 50. Poin masuk saat pesanan Selesai, 1 poin setara Rp 1. Pesanan yang sudah selesai tetap memakai persentase saat itu.
+                    </p>
+                </div>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Bar promo" description="Bar tipis di bagian paling atas toko.">
+            <div class="mt-5 space-y-5">
+                <flux:checkbox wire:model.live="promoEnabled" label="Tampilkan bar promo" />
+
+                <flux:input wire:model.live.debounce.300ms="promoText" label="Teks promo" type="text" maxlength="150" :disabled="! $promoEnabled" />
+
+                <flux:input
+                    wire:model="promoLink"
+                    label="Tautan (opsional)"
+                    type="url"
+                    placeholder="https://..."
+                    :disabled="! $promoEnabled"
+                />
+
+                <div class="overflow-hidden rounded-xl border border-blue-100 dark:border-zinc-700">
+                    @if ($promoEnabled && filled($promoText))
+                        <div class="bg-blue-950 px-4 py-2 text-center text-xs text-white">{{ $promoText }}</div>
+                    @else
+                        <div class="bg-blue-50 px-4 py-2 text-center text-xs text-blue-900/60 dark:bg-zinc-800">Bar promo tidak ditampilkan</div>
+                    @endif
+                </div>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Footer" description="Teks di bagian bawah toko. Kolom kontak yang kosong tidak ditampilkan.">
+            <div class="mt-5 space-y-5">
+                <flux:textarea wire:model="footerAbout" label="Deskripsi toko" rows="3" />
+
+                <div class="grid gap-5 sm:grid-cols-2">
+                    <flux:input wire:model="footerEmail" label="Email" type="email" placeholder="halo@tokomu.com" />
+                    <flux:input wire:model="footerPhone" label="Telepon" type="text" placeholder="+62 812 3456 7890" />
+                </div>
+
+                <flux:textarea wire:model="footerAddress" label="Alamat" rows="2" />
+
+                <flux:input
+                    wire:model="footerCopyright"
+                    label="Teks hak cipta (opsional)"
+                    type="text"
+                    placeholder="Kosongkan untuk memakai teks bawaan"
+                />
+            </div>
+        </x-admin.panel>
+
+        <button
+            type="submit"
+            wire:loading.attr="disabled"
+            wire:target="save,logo"
+            class="inline-flex items-center rounded-full bg-blue-700 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+        >
+            Simpan
+        </button>
+    </form>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡subscribers.blade.php =====
+
+<?php
+
+use App\Models\NewsletterSubscriber;
+use Flux\Flux;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+new #[Layout('layouts.admin')] #[Title('Langganan Email')] class extends Component {
+    use WithPagination;
+
+    #[Url]
+    public string $search = '';
+
+    #[Locked]
+    public ?int $deletingId = null;
+
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+    #[Computed]
+    public function subscribers(): LengthAwarePaginator
+    {
+        $keyword = trim($this->search);
+
+        return NewsletterSubscriber::query()
+            ->when($keyword !== '', fn ($query) => $query->where('email', 'like', '%'.$keyword.'%'))
+            ->latest('id')
+            ->paginate(15);
+    }
+
+    #[Computed]
+    public function deleting(): ?NewsletterSubscriber
+    {
+        return $this->deletingId ? NewsletterSubscriber::find($this->deletingId) : null;
+    }
+
+    public function confirmDelete(int $id): void
+    {
+        $this->deletingId = $id;
+
+        Flux::modal('delete-subscriber')->show();
+    }
+
+    public function delete(): void
+    {
+        $subscriber = $this->deleting;
+
+        if ($subscriber !== null) {
+            $subscriber->delete();
+
+            Flux::toast(variant: 'success', text: 'Email berhasil dihapus dari daftar.');
+        }
+
+        $this->deletingId = null;
+        Flux::modal('delete-subscriber')->close();
+    }
+
+    public function export(): StreamedResponse
+    {
+        return response()->streamDownload(function (): void {
+            $out = fopen('php://output', 'w');
+
+            if ($out === false) {
+                return;
+            }
+
+            fputcsv($out, ['Email', 'Tanggal daftar']);
+
+            NewsletterSubscriber::query()->orderBy('id')->chunk(500, function ($rows) use ($out): void {
+                foreach ($rows as $row) {
+                    fputcsv($out, [
+                        $this->safeCell($row->email),
+                        $row->subscribed_at?->format('Y-m-d H:i:s') ?? '',
+                    ]);
+                }
+            });
+
+            fclose($out);
+        }, 'langganan-email.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /**
+     * Mencegah sel diperlakukan sebagai rumus saat CSV dibuka di spreadsheet.
+     */
+    protected function safeCell(string $value): string
+    {
+        return in_array(substr($value, 0, 1), ['=', '+', '-', '@'], true) ? "'".$value : $value;
+    }
+}; ?>
+
+<section class="w-full">
+    <x-admin.panel flush>
+        <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
+            <div class="sm:w-72">
+                <flux:input
+                    wire:model.live.debounce.300ms="search"
+                    icon="magnifying-glass"
+                    placeholder="Cari email..."
+                />
+            </div>
+
+            <flux:text class="sm:ms-auto">{{ $this->subscribers->total() }} pelanggan</flux:text>
+
+            <flux:button icon="arrow-down-tray" wire:click="export">Unduh CSV</flux:button>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Email</th>
+                        <th class="px-5 py-3 font-medium">Tanggal daftar</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                    @forelse ($this->subscribers as $subscriber)
+                        <tr wire:key="subscriber-{{ $subscriber->id }}">
+                            <td class="px-5 py-3 font-medium text-zinc-900 dark:text-white">{{ $subscriber->email }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap text-zinc-500">
+                                {{ $subscriber->subscribed_at?->format('d/m/Y H:i') ?? '-' }}
+                            </td>
+                            <td class="px-5 py-3">
+                                <div class="flex justify-end">
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $subscriber->id }})">Hapus</flux:button>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="3" class="px-5 py-10 text-center text-zinc-500">Belum ada pelanggan.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->subscribers->hasPages())
+            <div class="border-t border-zinc-200 px-4 py-3 dark:border-zinc-700">
+                {{ $this->subscribers->links() }}
+            </div>
+        @endif
+    </x-admin.panel>
+
+    <flux:modal name="delete-subscriber" class="max-w-md">
+        <div class="space-y-6">
+            <div>
+                <flux:heading size="lg">Hapus email?</flux:heading>
+                <flux:text class="mt-2">
+                    <strong>{{ $this->deleting?->email }}</strong> akan dihapus dari daftar langganan.
+                </flux:text>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button variant="danger" wire:click="delete">Ya, Hapus</flux:button>
+            </div>
+        </div>
+    </flux:modal>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\⚡vouchers.blade.php =====
+
+<?php
+
+use App\Models\Voucher;
+use Flux\Flux;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Layout('layouts.admin')] #[Title('Voucher')] class extends Component {
+    use WithPagination;
+
+    #[Locked]
+    public ?int $editingId = null;
+
+    #[Locked]
+    public ?int $deletingId = null;
+
+    public string $code = '';
+    public string $type = 'percent';
+    public string $value = '';
+    public string $min_purchase = '0';
+    public string $max_discount = '';
+    public string $quota = '';
+    public string $per_user_limit = '1';
+    public string $starts_on = '';
+    public string $ends_on = '';
+    public bool $is_active = true;
+
+    /**
+     * @return LengthAwarePaginator<int, Voucher>
+     */
+    #[Computed]
+    public function vouchers(): LengthAwarePaginator
+    {
+        return Voucher::query()->latest('id')->paginate(10);
+    }
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    protected function rules(): array
+    {
+        $used = $this->editingId ? (int) Voucher::query()->whereKey($this->editingId)->value('used_count') : 0;
+
+        $endRules = ['nullable', 'date_format:Y-m-d'];
+
+        if (filled($this->starts_on)) {
+            $endRules[] = 'after_or_equal:starts_on';
+        }
+
+        return [
+            'code' => [
+                'required',
+                'string',
+                'max:30',
+                'regex:/^[A-Z0-9_-]+$/',
+                Rule::unique('vouchers', 'code')->ignore($this->editingId),
+            ],
+            'type' => ['required', Rule::in([Voucher::TYPE_PERCENT, Voucher::TYPE_FIXED])],
+            'value' => [
+                'required',
+                'integer',
+                'min:1',
+                'max:999999999',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if ($this->type === Voucher::TYPE_PERCENT && (int) $value > 100) {
+                        $fail('Diskon persen maksimal 100%.');
+                    }
+                },
+            ],
+            'min_purchase' => ['required', 'integer', 'min:0', 'max:999999999'],
+            'max_discount' => ['nullable', 'integer', 'min:1', 'max:999999999'],
+            'quota' => ['nullable', 'integer', 'min:'.max(1, $used), 'max:1000000'],
+            'per_user_limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'starts_on' => ['nullable', 'date_format:Y-m-d'],
+            'ends_on' => $endRules,
+            'is_active' => ['boolean'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function validationAttributes(): array
+    {
+        return [
+            'code' => 'kode voucher',
+            'type' => 'jenis',
+            'value' => 'besar diskon',
+            'min_purchase' => 'minimal belanja',
+            'max_discount' => 'batas potongan',
+            'quota' => 'kuota',
+            'per_user_limit' => 'batas per pelanggan',
+            'starts_on' => 'tanggal mulai',
+            'ends_on' => 'tanggal selesai',
+        ];
+    }
+
+    private function resetForm(): void
+    {
+        $this->reset(['editingId', 'code', 'value', 'max_discount', 'quota', 'starts_on', 'ends_on']);
+        $this->type = 'percent';
+        $this->min_purchase = '0';
+        $this->per_user_limit = '1';
+        $this->is_active = true;
+        $this->resetValidation();
+    }
+
+    public function create(): void
+    {
+        $this->resetForm();
+
+        Flux::modal('voucher-form')->show();
+    }
+
+    public function edit(int $id): void
+    {
+        $voucher = Voucher::findOrFail($id);
+
+        $this->resetValidation();
+        $this->editingId = $voucher->id;
+        $this->code = $voucher->code;
+        $this->type = $voucher->type;
+        $this->value = (string) $voucher->value;
+        $this->min_purchase = (string) $voucher->min_purchase;
+        $this->max_discount = $voucher->max_discount === null ? '' : (string) $voucher->max_discount;
+        $this->quota = $voucher->quota === null ? '' : (string) $voucher->quota;
+        $this->per_user_limit = $voucher->per_user_limit === null ? '' : (string) $voucher->per_user_limit;
+        $this->starts_on = $voucher->starts_on === null ? '' : substr($voucher->starts_on, 0, 10);
+        $this->ends_on = $voucher->ends_on === null ? '' : substr($voucher->ends_on, 0, 10);
+        $this->is_active = $voucher->is_active;
+
+        Flux::modal('voucher-form')->show();
+    }
+
+    public function save(): void
+    {
+        $this->code = Voucher::normalize($this->code);
+
+        $this->validate();
+
+        $data = [
+            'code' => $this->code,
+            'type' => $this->type,
+            'value' => (int) $this->value,
+            'min_purchase' => (int) $this->min_purchase,
+            'max_discount' => $this->type === Voucher::TYPE_PERCENT && filled($this->max_discount) ? (int) $this->max_discount : null,
+            'quota' => filled($this->quota) ? (int) $this->quota : null,
+            'per_user_limit' => filled($this->per_user_limit) ? (int) $this->per_user_limit : null,
+            'starts_on' => filled($this->starts_on) ? $this->starts_on : null,
+            'ends_on' => filled($this->ends_on) ? $this->ends_on : null,
+            'is_active' => $this->is_active,
+        ];
+
+        $voucher = $this->editingId ? Voucher::findOrFail($this->editingId) : new Voucher();
+        $voucher->fill($data)->save();
+
+        Flux::modal('voucher-form')->close();
+        Flux::toast(variant: 'success', text: $this->editingId ? 'Voucher diperbarui.' : 'Voucher ditambahkan.');
+
+        $this->resetForm();
+    }
+
+    public function toggle(int $id): void
+    {
+        $voucher = Voucher::findOrFail($id);
+        $voucher->update(['is_active' => ! $voucher->is_active]);
+    }
+
+    public function confirmDelete(int $id): void
+    {
+        $this->deletingId = Voucher::findOrFail($id)->id;
+
+        Flux::modal('delete-voucher')->show();
+    }
+
+    public function delete(): void
+    {
+        if ($this->deletingId !== null) {
+            // Pesanan lama tetap menyimpan kode dan nominal potongannya.
+            Voucher::query()->whereKey($this->deletingId)->delete();
+        }
+
+        $this->deletingId = null;
+
+        Flux::modal('delete-voucher')->close();
+        Flux::toast(variant: 'success', text: 'Voucher dihapus.');
+    }
+}; ?>
+
+<section class="w-full">
+    <x-admin.panel title="Voucher" description="Kode potongan harga yang bisa dipakai pelanggan saat checkout." :flush="true">
+        <x-slot:action>
+            <flux:button variant="primary" wire:click="create">Tambah Voucher</flux:button>
+        </x-slot:action>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="bg-blue-50/60 text-xs uppercase tracking-wide text-blue-900/70 dark:bg-zinc-800 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Kode</th>
+                        <th class="px-5 py-3 font-medium">Potongan</th>
+                        <th class="px-5 py-3 font-medium">Min. belanja</th>
+                        <th class="px-5 py-3 font-medium">Terpakai</th>
+                        <th class="px-5 py-3 font-medium">Berlaku</th>
+                        <th class="px-5 py-3 font-medium">Status</th>
+                        <th class="px-5 py-3 text-end font-medium">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-blue-100 dark:divide-zinc-700">
+                    @forelse ($this->vouchers as $voucher)
+                        @php
+                            $status = $voucher->statusLabel();
+                            $color = match ($status) {
+                                'Aktif' => 'green',
+                                'Belum mulai' => 'blue',
+                                default => 'zinc',
+                            };
+                        @endphp
+                        <tr wire:key="voucher-{{ $voucher->id }}">
+                            <td class="px-5 py-3 font-semibold whitespace-nowrap text-blue-950 dark:text-white">{{ $voucher->code }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $voucher->discountText() }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ \App\Support\Rupiah::format($voucher->min_purchase) }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $voucher->used_count }} / {{ $voucher->quota ?? 'tanpa batas' }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $voucher->periodText() }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap"><flux:badge :color="$color">{{ $status }}</flux:badge></td>
+                            <td class="px-5 py-3 text-end whitespace-nowrap">
+                                <div class="flex justify-end gap-2">
+                                    <flux:button size="sm" wire:click="toggle({{ $voucher->id }})">{{ $voucher->is_active ? 'Nonaktifkan' : 'Aktifkan' }}</flux:button>
+                                    <flux:button size="sm" wire:click="edit({{ $voucher->id }})">Edit</flux:button>
+                                    <flux:button size="sm" variant="danger" wire:click="confirmDelete({{ $voucher->id }})">Hapus</flux:button>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="7" class="px-5 py-10 text-center text-zinc-500">Belum ada voucher.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->vouchers->hasPages())
+            <div class="border-t border-blue-100 px-5 py-3 dark:border-zinc-700">{{ $this->vouchers->links() }}</div>
+        @endif
+    </x-admin.panel>
+
+    <flux:modal name="voucher-form" class="w-full md:w-[34rem]">
+        <form wire:submit="save" class="space-y-5" novalidate>
+            <flux:heading size="lg">{{ $editingId ? 'Edit Voucher' : 'Tambah Voucher' }}</flux:heading>
+
+            <flux:input wire:model="code" label="Kode voucher" type="text" placeholder="Contoh: HEMAT10" class="uppercase" autocomplete="off" />
+
+            <div class="grid gap-5 sm:grid-cols-2">
+                <flux:field>
+                    <flux:label>Jenis potongan</flux:label>
+                    <x-admin.select wire:model.live="type">
+                        <option value="percent">Persen (%)</option>
+                        <option value="fixed">Nominal (Rp)</option>
+                    </x-admin.select>
+                    <flux:error name="type" />
+                </flux:field>
+
+                <flux:input wire:model="value" :label="$type === 'percent' ? 'Besar diskon (%)' : 'Potongan (Rp)'" type="number" inputmode="numeric" min="1" />
+            </div>
+
+            <div class="grid gap-5 sm:grid-cols-2">
+                <flux:input wire:model="min_purchase" label="Minimal belanja (Rp)" type="number" inputmode="numeric" min="0" />
+
+                @if ($type === 'percent')
+                    <flux:input wire:model="max_discount" label="Batas potongan (Rp, opsional)" type="number" inputmode="numeric" min="1" />
+                @endif
+            </div>
+
+            <div class="grid gap-5 sm:grid-cols-2">
+                <flux:input wire:model="quota" label="Kuota total (opsional)" type="number" inputmode="numeric" min="1" />
+                <flux:input wire:model="per_user_limit" label="Batas per pelanggan (opsional)" type="number" inputmode="numeric" min="1" />
+            </div>
+
+            <div class="grid gap-5 sm:grid-cols-2">
+                <flux:input wire:model="starts_on" label="Mulai tanggal (opsional)" type="date" />
+                <flux:input wire:model="ends_on" label="Sampai tanggal (opsional)" type="date" />
+            </div>
+
+            <flux:text class="text-xs">
+                Kosongkan kuota atau batas per pelanggan untuk tanpa batas. Tanggal dihitung menurut WIB, dan tanggal selesai berlaku sampai akhir harinya.
+                Voucher dihitung dari subtotal setelah diskon produk.
+            </flux:text>
+
+            <flux:checkbox wire:model="is_active" label="Voucher aktif" />
+
+            <div class="flex justify-end gap-3">
+                <flux:modal.close>
+                    <flux:button variant="ghost">Batal</flux:button>
+                </flux:modal.close>
+                <flux:button type="submit" variant="primary">Simpan</flux:button>
+            </div>
+        </form>
+    </flux:modal>
+
+    <flux:modal name="delete-voucher" class="w-full md:w-96">
+        <div class="space-y-5">
+            <div>
+                <flux:heading size="lg">Hapus voucher?</flux:heading>
+                <flux:text class="mt-2">Kode ini tidak bisa dipakai lagi. Pesanan lama tetap menyimpan kode dan potongannya.</flux:text>
+            </div>
+
+            <div class="flex justify-end gap-3">
+                <flux:modal.close>
+                    <flux:button variant="ghost">Batal</flux:button>
+                </flux:modal.close>
+                <flux:button variant="danger" wire:click="delete">Hapus</flux:button>
+            </div>
+        </div>
+    </flux:modal>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\articles\⚡index.blade.php =====
+
+<?php
+
+use App\Models\Article;
+use Flux\Flux;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Layout('layouts.admin')] #[Title('Artikel')] class extends Component {
+    use WithPagination;
+
+    #[Url]
+    public string $search = '';
+
+    #[Url]
+    public string $status = '';
+
+    #[Locked]
+    public ?int $deletingId = null;
+
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedStatus(): void
+    {
+        $this->resetPage();
+    }
+
+    #[Computed]
+    public function articles(): LengthAwarePaginator
+    {
+        $keyword = trim($this->search);
+
+        return Article::query()
+            ->when($keyword !== '', fn ($query) => $query->where('title', 'like', '%'.$keyword.'%'))
+            ->when($this->status === 'published', fn ($query) => $query->where('is_published', true))
+            ->when($this->status === 'draft', fn ($query) => $query->where('is_published', false))
+            ->latest('id')
+            ->paginate(10);
+    }
+
+    #[Computed]
+    public function deleting(): ?Article
+    {
+        return $this->deletingId ? Article::find($this->deletingId) : null;
+    }
+
+    public function toggle(int $id): void
+    {
+        $article = Article::findOrFail($id);
+
+        $publishing = ! $article->is_published;
+
+        $article->update([
+            'is_published' => $publishing,
+            'published_at' => $publishing ? ($article->published_at ?? now()) : $article->published_at,
+        ]);
+    }
+
+    public function confirmDelete(int $id): void
+    {
+        $this->deletingId = $id;
+
+        Flux::modal('delete-article')->show();
+    }
+
+    public function delete(): void
+    {
+        $article = $this->deleting;
+
+        if ($article !== null) {
+            $image = $article->image_path;
+
+            $article->delete();
+
+            if ($image) {
+                Storage::disk('public')->delete($image);
+            }
+
+            Flux::toast(variant: 'success', text: 'Artikel berhasil dihapus.');
+        }
+
+        $this->deletingId = null;
+        Flux::modal('delete-article')->close();
+    }
+}; ?>
+
+<section class="w-full">
+    <x-admin.panel flush>
+        <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
+            <div class="sm:w-72">
+                <flux:input
+                    wire:model.live.debounce.300ms="search"
+                    icon="magnifying-glass"
+                    placeholder="Cari judul artikel..."
+                />
+            </div>
+
+            <x-admin.select wire:model.live="status" class="sm:w-auto">
+                <option value="">Semua status</option>
+                <option value="published">Terbit</option>
+                <option value="draft">Draf</option>
+            </x-admin.select>
+
+            <flux:text class="sm:ms-auto">{{ $this->articles->total() }} artikel</flux:text>
+
+            <flux:button variant="primary" icon="plus" :href="route('admin.articles.create')" wire:navigate>
+                Tambah Artikel
+            </flux:button>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Artikel</th>
+                        <th class="px-5 py-3 font-medium">Kategori</th>
+                        <th class="px-5 py-3 font-medium">Tanggal terbit</th>
+                        <th class="px-5 py-3 font-medium">Status</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                    @forelse ($this->articles as $article)
+                        <tr wire:key="article-{{ $article->id }}">
+                            <td class="px-5 py-3">
+                                <div class="flex items-center gap-3">
+                                    <div class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-100 dark:bg-zinc-800">
+                                        @if ($article->image_path)
+                                            <img src="{{ $article->imageUrl() }}" alt="{{ $article->title }}" class="size-full object-cover">
+                                        @else
+                                            <flux:icon name="newspaper" class="size-5 text-zinc-400" />
+                                        @endif
+                                    </div>
+
+                                    <div class="min-w-0">
+                                        <div class="max-w-md truncate font-medium text-zinc-900 dark:text-white">{{ $article->title }}</div>
+                                        @if ($article->is_featured)
+                                            <flux:badge color="amber" size="sm">Artikel utama</flux:badge>
+                                        @endif
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="px-5 py-3">{{ $article->category->label() }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap text-zinc-500">
+                                {{ $article->published_at?->format('d/m/Y H:i') ?? '-' }}
+                            </td>
+                            <td class="px-5 py-3">
+                                @if (! $article->is_published)
+                                    <flux:badge color="zinc" size="sm">Draf</flux:badge>
+                                @elseif ($article->isLive())
+                                    <flux:badge color="green" size="sm">Terbit</flux:badge>
+                                @else
+                                    <flux:badge color="blue" size="sm">Terjadwal</flux:badge>
+                                @endif
+                            </td>
+                            <td class="px-5 py-3">
+                                <div class="flex justify-end gap-2">
+                                    <flux:button size="sm" wire:click="toggle({{ $article->id }})">
+                                        {{ $article->is_published ? 'Jadikan draf' : 'Terbitkan' }}
+                                    </flux:button>
+                                    <flux:button size="sm" icon="pencil-square" :href="route('admin.articles.edit', $article)" wire:navigate>Edit</flux:button>
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $article->id }})">Hapus</flux:button>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="5" class="px-5 py-10 text-center text-zinc-500">Belum ada artikel.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->articles->hasPages())
+            <div class="border-t border-zinc-200 px-4 py-3 dark:border-zinc-700">
+                {{ $this->articles->links() }}
+            </div>
+        @endif
+    </x-admin.panel>
+
+    <flux:modal name="delete-article" class="max-w-md">
+        <div class="space-y-6">
+            <div>
+                <flux:heading size="lg">Hapus artikel?</flux:heading>
+                <flux:text class="mt-2">
+                    Artikel <strong>{{ $this->deleting?->title }}</strong> akan dihapus permanen beserta gambar sampulnya.
+                </flux:text>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button variant="danger" wire:click="delete">Ya, Hapus</flux:button>
+            </div>
+        </div>
+    </flux:modal>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\orders\⚡index.blade.php =====
+
+<?php
+
+use App\Enums\OrderStatus;
+use App\Exports\SalesExport;
+use App\Models\Order;
+use App\Models\SellerProfile;
+use Flux\Flux;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+
+new #[Layout('layouts.admin')] #[Title('Pesanan')] class extends Component {
+    use WithPagination;
+
+    #[Url]
+    public string $search = '';
+
+    #[Url]
+    public string $status = '';
+
+    /** '' = semua, 'store' = pesanan toko (admin), selain itu id profil penjual. */
+    #[Url]
+    public string $seller = '';
+
+    #[Url]
+    public string $dateFrom = '';
+
+    #[Url]
+    public string $dateTo = '';
+
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedStatus(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedSeller(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedDateFrom(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedDateTo(): void
+    {
+        $this->resetPage();
+    }
+
+    public function resetFilters(): void
+    {
+        $this->reset(['search', 'status', 'seller', 'dateFrom', 'dateTo']);
+        $this->resetPage();
+    }
+
+    private function parseDate(string $value): ?Carbon
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+            return null;
+        }
+
+        try {
+            $date = Carbon::createFromFormat('!Y-m-d', $value);
+        } catch (\Exception) {
+            return null;
+        }
+
+        return $date && $date->format('Y-m-d') === $value ? $date : null;
+    }
+
+    /**
+     * Toko penjual yang punya pesanan, untuk pilihan filter.
+     *
+     * @return Collection<int, SellerProfile>
+     */
+    #[Computed]
+    public function sellers(): Collection
+    {
+        return SellerProfile::query()
+            ->whereIn('id', Order::query()->whereNotNull('seller_profile_id')->select('seller_profile_id'))
+            ->orderBy('store_name')
+            ->get(['id', 'store_name']);
+    }
+
+    /**
+     * Query pesanan sesuai filter aktif, tanpa urutan (dipakai tabel dan ekspor).
+     *
+     * @return Builder<Order>
+     */
+    private function filtered(): Builder
+    {
+        $keyword = trim($this->search);
+        $status = OrderStatus::tryFrom($this->status);
+        $from = $this->parseDate($this->dateFrom);
+        $to = $this->parseDate($this->dateTo);
+
+        return Order::query()
+            ->with(['user', 'seller'])
+            ->when($keyword !== '', function ($query) use ($keyword) {
+                $query->where(function ($query) use ($keyword) {
+                    $query->where('order_number', 'like', '%'.$keyword.'%')
+                        ->orWhere('recipient_name', 'like', '%'.$keyword.'%');
+                });
+            })
+            ->when($status, fn ($query) => $query->where('status', $status->value))
+            ->when($this->seller === 'store', fn ($query) => $query->whereNull('seller_profile_id'))
+            ->when(ctype_digit($this->seller), fn ($query) => $query->where('seller_profile_id', (int) $this->seller))
+            ->when($from, fn ($query) => $query->where('created_at', '>=', $from->copy()->startOfDay()))
+            ->when($to, fn ($query) => $query->where('created_at', '<=', $to->copy()->endOfDay()));
+    }
+
+    #[Computed]
+    public function orders(): LengthAwarePaginator
+    {
+        return $this->filtered()
+            ->latest()
+            ->orderByDesc('id')
+            ->paginate(10);
+    }
+
+    #[Computed]
+    public function hasFilters(): bool
+    {
+        return trim($this->search) !== ''
+            || $this->status !== ''
+            || $this->seller !== ''
+            || $this->dateFrom !== ''
+            || $this->dateTo !== '';
+    }
+
+    public function export(): ?BinaryFileResponse
+    {
+        $query = $this->filtered();
+
+        if (! $query->exists()) {
+            Flux::toast(variant: 'warning', text: 'Tidak ada pesanan untuk diekspor.');
+
+            return null;
+        }
+
+        $path = tempnam(sys_get_temp_dir(), 'penjualan_');
+
+        (new SalesExport($query))->write($path);
+
+        return response()
+            ->download(
+                $path,
+                'penjualan-'.now()->format('Ymd-His').'.xlsx',
+                ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+            )
+            ->deleteFileAfterSend(true);
+    }
+}; ?>
+
+<section class="w-full">
+    <x-admin.panel flush>
+        <div class="flex flex-col gap-3 border-b border-blue-100 p-4 dark:border-zinc-700">
+            <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                <div class="sm:w-80">
+                    <flux:input
+                        wire:model.live.debounce.300ms="search"
+                        icon="magnifying-glass"
+                        placeholder="Cari no. pesanan atau penerima..."
+                    />
+                </div>
+
+                <x-admin.select wire:model.live="status" class="sm:w-auto">
+                    <option value="">Semua status</option>
+                    @foreach (\App\Enums\OrderStatus::cases() as $case)
+                        <option value="{{ $case->value }}">{{ $case->label() }}</option>
+                    @endforeach
+                </x-admin.select>
+
+                <x-admin.select wire:model.live="seller" class="sm:w-auto">
+                    <option value="">Semua penjual</option>
+                    <option value="store">Toko (admin)</option>
+                    @foreach ($this->sellers as $option)
+                        <option value="{{ $option->id }}">{{ $option->store_name }}</option>
+                    @endforeach
+                </x-admin.select>
+
+                <flux:text class="sm:ms-auto">{{ $this->orders->total() }} pesanan</flux:text>
+            </div>
+
+            <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+                <div class="flex items-center gap-2">
+                    <label class="text-sm text-blue-900/70 dark:text-zinc-400" for="date-from">Dari</label>
+                    <flux:input id="date-from" type="date" wire:model.live="dateFrom" class="sm:w-44" />
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <label class="text-sm text-blue-900/70 dark:text-zinc-400" for="date-to">Sampai</label>
+                    <flux:input id="date-to" type="date" wire:model.live="dateTo" class="sm:w-44" />
+                </div>
+
+                @if ($this->hasFilters)
+                    <button
+                        type="button"
+                        wire:click="resetFilters"
+                        class="text-sm font-medium text-blue-700 hover:underline"
+                    >
+                        Reset filter
+                    </button>
+                @endif
+
+                <button
+                    type="button"
+                    wire:click="export"
+                    wire:loading.attr="disabled"
+                    wire:target="export"
+                    class="inline-flex items-center gap-2 rounded-full bg-blue-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60 sm:ms-auto"
+                >
+                    <flux:icon name="arrow-down-tray" class="size-4" />
+                    <span wire:loading.remove wire:target="export">Export Excel</span>
+                    <span wire:loading wire:target="export">Menyiapkan...</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-blue-100 text-blue-900/60 dark:border-zinc-700 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">No. Pesanan</th>
+                        <th class="px-5 py-3 font-medium">Pelanggan</th>
+                        <th class="px-5 py-3 font-medium">Penjual</th>
+                        <th class="px-5 py-3 font-medium">Tanggal</th>
+                        <th class="px-5 py-3 font-medium">Total</th>
+                        <th class="px-5 py-3 font-medium">Status</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-blue-50 dark:divide-zinc-700">
+                    @forelse ($this->orders as $order)
+                        <tr wire:key="order-{{ $order->id }}">
+                            <td class="px-5 py-3 font-medium text-blue-950 dark:text-white">{{ $order->order_number }}</td>
+                            <td class="px-5 py-3">
+                                <div>{{ $order->user->name }}</div>
+                                <div class="text-xs text-zinc-500">{{ $order->user->email }}</div>
+                            </td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $order->seller?->store_name ?? 'Toko' }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $order->created_at->format('d/m/Y H:i') }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ \App\Support\Rupiah::format($order->total_amount) }}</td>
+                            <td class="px-5 py-3">
+                                <flux:badge :color="$order->status->color()" size="sm">{{ $order->status->label() }}</flux:badge>
+                            </td>
+                            <td class="px-5 py-3 text-end">
+                                <flux:button size="sm" icon="eye" :href="route('admin.orders.show', $order)" wire:navigate>
+                                    Detail
+                                </flux:button>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="7" class="px-5 py-10 text-center text-zinc-500">Tidak ada pesanan yang cocok.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->orders->hasPages())
+            <div class="border-t border-blue-100 px-4 py-3 dark:border-zinc-700">
+                {{ $this->orders->links() }}
+            </div>
+        @endif
+    </x-admin.panel>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\products\⚡index.blade.php =====
+
+<?php
+
+use App\Enums\ApprovalStatus;
+use App\Models\Category;
+use App\Models\Product;
+use App\Services\ProductApprovalService;
+use Flux\Flux;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Layout('layouts.admin')] #[Title('Produk')] class extends Component {
+    use WithPagination;
+
+    #[Url]
+    public string $search = '';
+
+    #[Url]
+    public string $category = '';
+
+    #[Url]
+    public string $approval = '';
+
+    #[Locked]
+    public ?int $deletingId = null;
+
+    #[Locked]
+    public ?int $rejectingId = null;
+
+    public string $note = '';
+
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedCategory(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedApproval(): void
+    {
+        $this->resetPage();
+    }
+
+    #[Computed]
+    public function categories(): Collection
+    {
+        return Category::orderBy('name')->get(['id', 'name']);
+    }
+
+    #[Computed]
+    public function products(): LengthAwarePaginator
+    {
+        $keyword = trim($this->search);
+        $approval = ApprovalStatus::tryFrom($this->approval);
+
+        return Product::query()
+            ->with(['category', 'seller'])
+            ->when($keyword !== '', fn ($query) => $query->where('name', 'like', '%'.$keyword.'%'))
+            ->when($this->category !== '', fn ($query) => $query->where('category_id', $this->category))
+            ->when($approval, fn ($query) => $query->where('approval_status', $approval->value))
+            ->latest('id')
+            ->paginate(10);
+    }
+
+    #[Computed]
+    public function pendingCount(): int
+    {
+        return Product::query()->where('approval_status', ApprovalStatus::Pending->value)->count();
+    }
+
+    #[Computed]
+    public function deletingProduct(): ?Product
+    {
+        return $this->deletingId ? Product::find($this->deletingId) : null;
+    }
+
+    public function approve(int $id): void
+    {
+        $this->perform($id, fn (ProductApprovalService $service, Product $product) => $service->approve($product), 'Produk disetujui dan tampil di toko.');
+    }
+
+    public function openReject(int $id): void
+    {
+        $this->rejectingId = $id;
+        $this->note = '';
+        $this->resetValidation();
+
+        Flux::modal('reject-product')->show();
+    }
+
+    public function reject(): void
+    {
+        $this->validate(
+            ['note' => ['required', 'string', 'min:5', 'max:255']],
+            [],
+            ['note' => 'alasan'],
+        );
+
+        if ($this->rejectingId === null) {
+            return;
+        }
+
+        $note = trim($this->note);
+
+        $this->perform($this->rejectingId, fn (ProductApprovalService $service, Product $product) => $service->reject($product, $note), 'Produk ditolak.');
+
+        Flux::modal('reject-product')->close();
+        $this->reset(['rejectingId', 'note']);
+    }
+
+    private function perform(int $id, \Closure $action, string $success): void
+    {
+        try {
+            $action(app(ProductApprovalService::class), Product::findOrFail($id));
+        } catch (\InvalidArgumentException $e) {
+            unset($this->products, $this->pendingCount);
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        }
+
+        unset($this->products, $this->pendingCount);
+        Flux::toast(variant: 'success', text: $success);
+    }
+
+    public function confirmDelete(int $id): void
+    {
+        $this->deletingId = $id;
+
+        Flux::modal('delete-product')->show();
+    }
+
+    public function delete(): void
+    {
+        $product = $this->deletingProduct;
+
+        if ($product) {
+            DB::transaction(function () use ($product) {
+                $product->cartItems()->delete();
+                $product->delete();
+            });
+
+            Flux::toast(variant: 'success', text: 'Produk "'.$product->name.'" berhasil dihapus.');
+        }
+
+        $this->deletingId = null;
+        Flux::modal('delete-product')->close();
+
+        // Jika halaman saat ini menjadi kosong, mundur satu halaman.
+        unset($this->products);
+
+        if ($this->products->isEmpty() && $this->products->currentPage() > 1) {
+            $this->previousPage();
+            unset($this->products);
+        }
+    }
+}; ?>
+
+<section class="w-full max-lg:[&_:has(.admin-sticky-filter)]:overflow-clip!">
+    <x-admin.panel flush>
+        {{-- Filter. HP: dipecah jadi dua blok (wadah luar "contents"); blok pertama (cari + tambah) menempel di bawah header.
+             sm ke atas: kembali jadi satu baris seperti semula. --}}
+        <div class="max-sm:contents sm:flex sm:flex-wrap sm:items-center sm:gap-3 sm:border-b sm:border-zinc-200 sm:p-4 sm:dark:border-zinc-700">
+            {{-- Cari + Tambah Produk --}}
+            <div class="admin-sticky-filter flex items-center gap-2 border-b border-zinc-200 bg-white p-3 max-lg:sticky max-lg:top-[4.25rem] max-lg:z-[3] sm:contents dark:border-zinc-700 dark:bg-zinc-900">
+                <div class="min-w-0 flex-1 sm:w-72 sm:flex-none">
+                    <flux:input
+                        wire:model.live.debounce.300ms="search"
+                        icon="magnifying-glass"
+                        placeholder="Cari nama produk..."
+                    />
+                </div>
+
+                <flux:button
+                    class="shrink-0 sm:order-last"
+                    variant="primary"
+                    icon="plus"
+                    :href="route('admin.products.create')"
+                    wire:navigate
+                    aria-label="Tambah Produk"
+                >
+                    <span class="hidden sm:inline">Tambah Produk</span>
+                </flux:button>
+            </div>
+
+            {{-- Filter kategori, persetujuan, jumlah (ikut bergulir) --}}
+            <div class="flex flex-col gap-3 border-b border-zinc-200 p-3 sm:contents dark:border-zinc-700">
+                <x-admin.select wire:model.live="category" class="sm:w-auto">
+                    <option value="">Semua kategori</option>
+                    @foreach ($this->categories as $option)
+                        <option value="{{ $option->id }}">{{ $option->name }}</option>
+                    @endforeach
+                </x-admin.select>
+
+                <x-admin.select wire:model.live="approval" class="sm:w-auto">
+                    <option value="">Semua persetujuan</option>
+                    @foreach (\App\Enums\ApprovalStatus::cases() as $case)
+                        <option value="{{ $case->value }}">{{ $case->label() }}</option>
+                    @endforeach
+                </x-admin.select>
+
+                @if ($this->pendingCount > 0)
+                    <button
+                        type="button"
+                        wire:click="$set('approval', 'pending')"
+                        class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-200"
+                    >
+                        {{ $this->pendingCount }} menunggu persetujuan
+                    </button>
+                @endif
+
+                <flux:text class="sm:ms-auto">{{ $this->products->total() }} produk</flux:text>
+            </div>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Produk</th>
+                        <th class="px-5 py-3 font-medium">Penjual</th>
+                        <th class="px-5 py-3 font-medium">Kategori</th>
+                        <th class="px-5 py-3 font-medium">Harga</th>
+                        <th class="px-5 py-3 font-medium">Stok</th>
+                        <th class="px-5 py-3 font-medium">Status</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                    @forelse ($this->products as $product)
+                        <tr wire:key="product-{{ $product->id }}">
+                            <td class="px-5 py-3">
+                                <div class="flex items-center gap-3">
+                                    <div class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-100 dark:bg-zinc-800">
+                                        @if ($product->image_path)
+                                            <img src="{{ $product->imageUrl() }}" alt="{{ $product->name }}" class="size-full object-cover">
+                                        @else
+                                            <flux:icon name="photo" class="size-5 text-zinc-400" />
+                                        @endif
+                                    </div>
+
+                                    <div class="min-w-0">
+                                        <div class="truncate font-medium text-zinc-900 dark:text-white">{{ $product->name }}</div>
+                                        @if ($product->is_featured)
+                                            <flux:badge color="amber" size="sm">Unggulan</flux:badge>
+                                        @endif
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $product->seller?->store_name ?? 'Toko' }}</td>
+                            <td class="px-5 py-3">{{ $product->category->name }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap"><x-shop.price :product="$product" :badge="true" /></td>
+                            <td class="px-5 py-3">
+                                <div class="flex items-center gap-2">
+                                    <span class="font-medium text-zinc-900 dark:text-white">{{ $product->stock }}</span>
+
+                                    @if ($product->isOutOfStock())
+                                        <flux:badge color="red" size="sm">Habis</flux:badge>
+                                    @elseif ($product->isLowStock())
+                                        <flux:badge color="amber" size="sm">Menipis</flux:badge>
+                                    @endif
+                                </div>
+                            </td>
+                            <td class="px-5 py-3">
+                                <div class="flex flex-wrap items-center gap-1">
+                                    @if ($product->is_active)
+                                        <flux:badge color="green" size="sm">Aktif</flux:badge>
+                                    @else
+                                        <flux:badge color="zinc" size="sm">Nonaktif</flux:badge>
+                                    @endif
+
+                                    @if ($product->seller_profile_id !== null)
+                                        <flux:badge :color="$product->approval_status->color()" size="sm">{{ $product->approval_status->label() }}</flux:badge>
+                                    @endif
+                                </div>
+
+                                @if ($product->approval_note)
+                                    <div class="mt-1 max-w-[14rem] text-xs text-zinc-500">{{ $product->approval_note }}</div>
+                                @endif
+                            </td>
+                            <td class="px-5 py-3">
+                                <div class="flex justify-end gap-2">
+                                    @if ($product->seller_profile_id !== null)
+                                        @if ($product->approval_status !== \App\Enums\ApprovalStatus::Approved)
+                                            <flux:button size="sm" variant="primary" wire:click="approve({{ $product->id }})">Setujui</flux:button>
+                                        @endif
+
+                                        @if ($product->approval_status === \App\Enums\ApprovalStatus::Pending)
+                                            <flux:button size="sm" wire:click="openReject({{ $product->id }})">Tolak</flux:button>
+                                        @elseif ($product->approval_status === \App\Enums\ApprovalStatus::Approved)
+                                            <flux:button size="sm" wire:click="openReject({{ $product->id }})">Tarik</flux:button>
+                                        @endif
+                                    @endif
+
+                                    <flux:button size="sm" icon="pencil-square" :href="route('admin.products.edit', $product)" wire:navigate>
+                                        Edit
+                                    </flux:button>
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $product->id }})">
+                                        Hapus
+                                    </flux:button>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="7" class="px-5 py-10 text-center text-zinc-500">Tidak ada produk yang cocok.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->products->hasPages())
+            <div class="border-t border-zinc-200 px-4 py-3 dark:border-zinc-700">
+                {{ $this->products->links() }}
+            </div>
+        @endif
+    </x-admin.panel>
+
+    <flux:modal name="delete-product" class="min-w-[22rem]">
+        <div class="space-y-6">
+            <div>
+                <flux:heading size="lg">Hapus produk?</flux:heading>
+                <flux:text class="mt-2">
+                    <p>Produk <strong>{{ $this->deletingProduct?->name }}</strong> akan dihapus dari toko dan dari keranjang pelanggan.</p>
+                    <p class="mt-2">Riwayat pesanan yang sudah ada tidak terpengaruh.</p>
+                </flux:text>
+            </div>
+
+            <div class="flex gap-2">
+                <flux:spacer />
+
+                <flux:modal.close>
+                    <flux:button variant="ghost">Batal</flux:button>
+                </flux:modal.close>
+
+                <flux:button variant="danger" wire:click="delete" wire:loading.attr="disabled" wire:target="delete">
+                    Hapus
+                </flux:button>
+            </div>
+        </div>
+    </flux:modal>
+
+    <flux:modal name="reject-product" class="w-full md:w-[28rem]">
+        <form wire:submit="reject" class="space-y-5" novalidate>
+            <div>
+                <flux:heading size="lg">Tolak atau tarik produk</flux:heading>
+                <flux:text class="mt-2">Produk disembunyikan dari toko. Alasan ini akan terlihat oleh penjual.</flux:text>
+            </div>
+
+            <flux:textarea wire:model="note" label="Alasan" rows="3" />
+
+            <div class="flex justify-end gap-3">
+                <flux:modal.close>
+                    <flux:button variant="ghost">Batal</flux:button>
+                </flux:modal.close>
+                <flux:button type="submit" variant="danger">Tolak</flux:button>
+            </div>
+        </form>
+    </flux:modal>
+</section>
+
+===== C:\Users\ASUS\proyek\online-shop\resources\views\pages\admin\users\⚡index.blade.php =====
+
+<?php
+
+use App\Enums\UserRole;
+use App\Models\User;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Layout('layouts.admin')] #[Title('Pengguna')] class extends Component {
+    use WithPagination;
+
+    #[Url]
+    public string $search = '';
+
+    #[Url]
+    public string $role = '';
+
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedRole(): void
+    {
+        $this->resetPage();
+    }
+
+    #[Computed]
+    public function users(): LengthAwarePaginator
+    {
+        $keyword = trim($this->search);
+        $role = UserRole::tryFrom($this->role);
+
+        return User::query()
+            ->withCount('orders')
+            ->when($keyword !== '', function ($query) use ($keyword) {
+                $query->where(function ($query) use ($keyword) {
+                    $query->where('name', 'like', '%'.$keyword.'%')
+                        ->orWhere('email', 'like', '%'.$keyword.'%');
+                });
+            })
+            ->when($role, fn ($query) => $query->where('role', $role->value))
+            ->latest('id')
+            ->paginate(10);
+    }
+}; ?>
+
+<section class="w-full">
+    <x-admin.panel flush>
+        <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
+            <div class="sm:w-80">
+                <flux:input
+                    wire:model.live.debounce.300ms="search"
+                    icon="magnifying-glass"
+                    placeholder="Cari nama atau email..."
+                />
+            </div>
+
+            <x-admin.select wire:model.live="role" class="sm:w-auto">
+                <option value="">Semua role</option>
+                @foreach (\App\Enums\UserRole::cases() as $case)
+                    <option value="{{ $case->value }}">{{ $case->label() }}</option>
+                @endforeach
+            </x-admin.select>
+
+            <flux:text class="sm:ms-auto">{{ $this->users->total() }} pengguna</flux:text>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">
+                    <tr>
+                        <th class="px-5 py-3 font-medium">Pengguna</th>
+                        <th class="px-5 py-3 font-medium">Role</th>
+                        <th class="px-5 py-3 font-medium">Pesanan</th>
+                        <th class="px-5 py-3 font-medium">Terdaftar</th>
+                        <th class="px-5 py-3 font-medium text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                    @forelse ($this->users as $user)
+                        <tr wire:key="user-{{ $user->id }}">
+                            <td class="px-5 py-3">
+                                <div class="flex items-center gap-3">
+                                    <flux:avatar size="sm" :name="$user->name" :initials="$user->initials()" />
+
+                                    <div class="min-w-0">
+                                        <div class="truncate font-medium text-zinc-900 dark:text-white">
+                                            {{ $user->name }}
+                                            @if ($user->id === auth()->id())
+                                                <span class="text-xs font-normal text-zinc-500">(Anda)</span>
+                                            @endif
+                                        </div>
+                                        <div class="truncate text-xs text-zinc-500">{{ $user->email }}</div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="px-5 py-3">
+                                <flux:badge :color="$user->role->color()" size="sm">{{ $user->role->label() }}</flux:badge>
+                            </td>
+                            <td class="px-5 py-3">{{ $user->orders_count }}</td>
+                            <td class="px-5 py-3 whitespace-nowrap">{{ $user->created_at->format('d/m/Y') }}</td>
+                            <td class="px-5 py-3 text-end">
+                                <flux:button size="sm" icon="eye" :href="route('admin.users.show', $user)" wire:navigate>
+                                    Detail
+                                </flux:button>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="5" class="px-5 py-10 text-center text-zinc-500">Tidak ada pengguna yang cocok.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if ($this->users->hasPages())
+            <div class="border-t border-zinc-200 px-4 py-3 dark:border-zinc-700">
+                {{ $this->users->links() }}
+            </div>
+        @endif
+    </x-admin.panel>
+</section>

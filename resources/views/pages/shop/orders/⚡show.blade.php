@@ -340,16 +340,24 @@ new #[Layout('layouts.user')] #[Title('Lacak Pesanan')] class extends Component 
                 @endforeach
             </ul>
 
-            @if ($order->discount_amount > 0)
+            @if ($order->discount_amount > 0 || $order->referral_discount > 0)
                 <div class="mt-5 space-y-1 text-sm">
                     <div class="flex justify-between">
                         <span class="text-blue-900/70 dark:text-zinc-400">Subtotal</span>
                         <span class="text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($order->subtotal()) }}</span>
                     </div>
-                    <div class="flex justify-between">
-                        <span class="text-blue-900/70 dark:text-zinc-400">Voucher {{ $order->voucher_code }}</span>
-                        <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($order->discount_amount) }}</span>
-                    </div>
+                    @if ($order->discount_amount > 0)
+                        <div class="flex justify-between">
+                            <span class="text-blue-900/70 dark:text-zinc-400">Voucher {{ $order->voucher_code }}</span>
+                            <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($order->discount_amount) }}</span>
+                        </div>
+                    @endif
+                    @if ($order->referral_discount > 0)
+                        <div class="flex justify-between">
+                            <span class="text-blue-900/70 dark:text-zinc-400">Kode referral {{ $order->referral_code }}</span>
+                            <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($order->referral_discount) }}</span>
+                        </div>
+                    @endif
                 </div>
             @endif
 

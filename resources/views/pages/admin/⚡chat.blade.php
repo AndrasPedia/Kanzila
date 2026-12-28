@@ -139,11 +139,17 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
     }
 }; ?>
 
-<div wire:poll.5s.visible="markRead" class="grid gap-4 lg:grid-cols-3">
-    {{-- Daftar percakapan --}}
-    <div @class(['lg:col-span-1', 'hidden lg:block' => $this->selected])>
-        <x-admin.panel flush>
-            <div class="border-b border-zinc-200 p-4 dark:border-zinc-700">
+<div wire:poll.5s.visible="markRead" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+    {{-- Daftar percakapan.
+         HP: kartu dipasang fixed memenuhi layar di bawah header; hanya daftarnya yang bisa digulir.
+         Desktop (lg): kartu biasa di dalam grid. --}}
+    <div @class([
+        'min-w-0 lg:col-span-1',
+        'hidden lg:block' => $this->selected,
+        'fixed inset-x-3 bottom-3 top-[4.5rem] z-[4] lg:static lg:z-auto' => ! $this->selected,
+    ])>
+        <div class="flex h-full flex-col overflow-hidden rounded-xl border border-blue-100 bg-white lg:flex lg:h-[calc(100svh-9rem)] lg:min-h-[26rem] dark:border-zinc-700 dark:bg-zinc-900">
+            <div class="shrink-0 border-b border-zinc-200 p-4 dark:border-zinc-700">
                 <flux:input
                     wire:model.live.debounce.300ms="search"
                     icon="magnifying-glass"
@@ -151,7 +157,7 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
                 />
             </div>
 
-            <div class="max-h-[36rem] divide-y divide-zinc-200 overflow-y-auto dark:divide-zinc-700">
+            <div class="min-h-0 flex-1 divide-y divide-zinc-200 overflow-y-auto overscroll-contain dark:divide-zinc-700">
                 @forelse ($this->conversations as $conversation)
                     <button
                         type="button"
@@ -185,25 +191,39 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
                     </div>
                 @endforelse
             </div>
-        </x-admin.panel>
+        </div>
     </div>
 
-    {{-- Isi percakapan --}}
-    <div @class(['lg:col-span-2', 'hidden lg:block' => ! $this->selected])>
+    {{-- Isi percakapan. Cara kerjanya sama dengan daftar di atas. --}}
+    <div @class([
+        'min-w-0 lg:col-span-2',
+        'hidden lg:block' => ! $this->selected,
+        'fixed inset-x-3 bottom-3 top-[4.5rem] z-[4] lg:static lg:z-auto' => $this->selected,
+    ])>
         @if ($this->selected)
-            <x-admin.panel flush wire:key="thread-{{ $this->selected->id }}">
-                <div class="flex items-center gap-3 border-b border-zinc-200 px-5 py-4 dark:border-zinc-700">
-                    <flux:button class="lg:hidden" size="sm" icon="arrow-left" variant="ghost" wire:click="close" />
+            <div
+                wire:key="thread-{{ $this->selected->id }}"
+                class="flex h-full flex-col overflow-hidden rounded-xl border border-blue-100 bg-white lg:flex lg:h-[calc(100svh-9rem)] lg:min-h-[26rem] dark:border-zinc-700 dark:bg-zinc-900"
+            >
+                <div class="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-3 py-3 sm:gap-3 sm:px-5 sm:py-4 dark:border-zinc-700">
+                    <flux:button class="shrink-0 lg:hidden" size="sm" icon="arrow-left" variant="ghost" wire:click="close" aria-label="Kembali" />
 
-                    <flux:avatar :name="$this->selected->user->name" />
+                    <flux:avatar class="shrink-0" :name="$this->selected->user->name" />
 
                     <div class="min-w-0 flex-1">
                         <flux:heading size="lg" class="truncate">{{ $this->selected->user->name }}</flux:heading>
                         <flux:text class="truncate text-sm">{{ $this->selected->user->email }}</flux:text>
                     </div>
 
-                    <flux:button size="sm" icon="user" :href="route('admin.users.show', $this->selected->user)" wire:navigate>
-                        Pelanggan
+                    <flux:button
+                        class="shrink-0"
+                        size="sm"
+                        icon="user"
+                        :href="route('admin.users.show', $this->selected->user)"
+                        wire:navigate
+                        aria-label="Pelanggan"
+                    >
+                        <span class="hidden sm:inline">Pelanggan</span>
                     </flux:button>
                 </div>
 
@@ -219,16 +239,16 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
                         }).observe(el, { childList: true });
                     "
                     x-on:chat-scroll.window="$nextTick(() => $el.scrollTop = $el.scrollHeight)"
-                    class="h-[28rem] space-y-3 overflow-y-auto px-5 py-4"
+                    class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5 "
                 >
                     @foreach ($this->messages as $message)
                         <div
                             wire:key="msg-{{ $message->id }}"
                             @class(['flex', 'justify-end' => ! $message->is_from_customer])
                         >
-                            <div class="max-w-[80%]">
+                            <div class="min-w-0 max-w-[85%] sm:max-w-[80%]">
                                 <div @class([
-                                    'whitespace-pre-line break-words rounded-2xl px-4 py-2 text-sm',
+                                    'whitespace-pre-line rounded-2xl px-4 py-2 text-sm [overflow-wrap:anywhere]',
                                     'rounded-bl-sm bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100' => $message->is_from_customer,
                                     'rounded-br-sm bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' => ! $message->is_from_customer,
                                 ])>{{ $message->body }}</div>
@@ -239,7 +259,7 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
                                 ])>
                                     {{ $message->created_at->format('d/m/Y H:i') }}
                                     @unless ($message->is_from_customer)
-                                        · {{ $message->read_at ? 'Dibaca' : 'Terkirim' }}
+                                        &middot; {{ $message->read_at ? 'Dibaca' : 'Terkirim' }}
                                     @endunless
                                 </div>
                             </div>
@@ -247,9 +267,9 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
                     @endforeach
                 </div>
 
-                <form wire:submit="reply" class="border-t border-zinc-200 p-4 dark:border-zinc-700" novalidate>
-                    <div class="flex items-end gap-3">
-                        <div class="flex-1">
+                <form wire:submit="reply" class="shrink-0 border-t border-zinc-200 p-3 sm:p-4 dark:border-zinc-700" novalidate>
+                    <div class="flex items-end gap-2 sm:gap-3">
+                        <div class="min-w-0 flex-1">
                             <flux:textarea
                                 wire:model="body"
                                 rows="2"
@@ -259,12 +279,22 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
                             />
                         </div>
 
-                        <flux:button type="submit" variant="primary" icon="paper-airplane" wire:loading.attr="disabled" wire:target="reply">
-                            Balas
+                        <flux:button
+                            class="shrink-0"
+                            type="submit"
+                            variant="primary"
+                            icon="paper-airplane"
+                            wire:loading.attr="disabled"
+                            wire:target="reply"
+                            aria-label="Balas"
+                        >
+                            <span class="hidden sm:inline">Balas</span>
                         </flux:button>
                     </div>
+
+                    <flux:error name="body" class="mt-2" />
                 </form>
-            </x-admin.panel>
+            </div>
         @else
             <x-admin.panel>
                 <div class="flex h-64 flex-col items-center justify-center text-center">

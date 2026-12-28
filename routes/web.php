@@ -47,6 +47,8 @@ Route::middleware(['auth', 'role:admin'])
         Route::livewire('users/{user}', 'pages::admin.users.show')->name('users.show');
 
         Route::livewire('sellers', 'pages::admin.sellers')->name('sellers');
+        Route::livewire('affiliates', 'pages::admin.affiliates')->name('affiliates');
+        Route::livewire('komisi', 'pages::admin.commissions')->name('commissions');
 
         Route::livewire('chat', 'pages::admin.chat')->name('chat');
         Route::livewire('categories', 'pages::admin.categories')->name('categories');
@@ -78,6 +80,9 @@ Route::middleware(['auth', 'role:user'])->group(function () {
 
     // Pengajuan jadi penjual
     Route::livewire('jadi-penjual', 'pages::shop.seller-apply')->name('seller.apply');
+
+    // Pengajuan jadi affiliate
+    Route::livewire('jadi-affiliate', 'pages::shop.affiliate-apply')->name('affiliate.apply');
 });
 
 // Area Penjual (pelanggan yang sudah disetujui admin)
@@ -99,6 +104,14 @@ Route::middleware(['auth', 'role:user', 'seller'])
         Route::livewire('notifikasi', 'pages::seller.notifications')->name('notifications');
 
         Route::livewire('pesan', 'pages::seller.chat')->name('chat');
+    });
+
+// Area Affiliate (pelanggan yang sudah disetujui admin)
+Route::middleware(['auth', 'role:user', 'affiliate'])
+    ->prefix('affiliate-saya')
+    ->name('affiliate.')
+    ->group(function () {
+        Route::livewire('/', 'pages::affiliate.dashboard')->name('dashboard');
     });
 
 require __DIR__.'/settings.php';

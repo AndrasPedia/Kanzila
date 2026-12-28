@@ -83,10 +83,10 @@ new #[Layout('layouts.user')] #[Title('Dashboard')] class extends Component {
     }
 }; ?>
 
-<div class="space-y-8">
-    <div class="flex flex-wrap items-end justify-between gap-4">
-        <div>
-            <h1 class="text-3xl font-bold tracking-tight text-blue-950 dark:text-white">
+<div class="w-full min-w-0 space-y-6 sm:space-y-8">
+    <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4">
+        <div class="min-w-0">
+            <h1 class="text-2xl font-bold tracking-tight text-blue-950 sm:text-3xl dark:text-white">
                 Halo, {{ \Illuminate\Support\Str::before(auth()->user()->name, ' ') }}!
             </h1>
             <p class="mt-1 text-sm text-blue-900/70 dark:text-zinc-400">Ringkasan akun dan pesanan Anda.</p>
@@ -95,23 +95,23 @@ new #[Layout('layouts.user')] #[Title('Dashboard')] class extends Component {
         <a
             href="{{ route('home') }}"
             wire:navigate
-            class="inline-flex items-center rounded-full bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800"
+            class="inline-flex items-center justify-center rounded-full bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800"
         >
             Lanjut Belanja
         </a>
     </div>
 
     {{-- Kartu angka --}}
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <x-admin.stat-card label="Total Pesanan" :value="$this->stats['total']" icon="shopping-bag" />
         <x-admin.stat-card label="Pesanan Berlangsung" :value="$this->stats['active']" icon="clock" tone="warning" />
         <x-admin.stat-card label="Total Belanja" :value="\App\Support\Rupiah::format($this->stats['spent'])" icon="banknotes" />
         <x-admin.stat-card label="Barang di Keranjang" :value="$this->stats['cart']" icon="shopping-cart" />
     </div>
 
-    <div class="grid gap-6 lg:grid-cols-3">
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {{-- Pesanan terbaru --}}
-        <div class="lg:col-span-2">
+        <div class="min-w-0 lg:col-span-2">
             <x-admin.panel title="Pesanan Terbaru" flush>
                 @if ($this->recentOrders->isEmpty())
                     <div class="px-5 py-10 text-center">
@@ -167,7 +167,7 @@ new #[Layout('layouts.user')] #[Title('Dashboard')] class extends Component {
             </x-admin.panel>
         </div>
 
-        <div class="space-y-6">
+        <div class="min-w-0 space-y-6">
             {{-- Ringkasan status --}}
             <x-admin.panel title="Status Pesanan">
                 <ul class="mt-3 space-y-3">
@@ -188,10 +188,10 @@ new #[Layout('layouts.user')] #[Title('Dashboard')] class extends Component {
                     <div class="mt-3 space-y-1 text-sm">
                         <div class="font-medium text-blue-950 dark:text-white">
                             {{ $this->defaultAddress->recipient_name }}
-                            <span class="font-normal text-blue-900/60 dark:text-zinc-400">· {{ $this->defaultAddress->label }}</span>
+                            <span class="font-normal text-blue-900/60 dark:text-zinc-400">&middot; {{ $this->defaultAddress->label }}</span>
                         </div>
                         <div>{{ $this->defaultAddress->phone }}</div>
-                        <div class="text-blue-900/70 dark:text-zinc-400">
+                        <div class="break-words text-blue-900/70 dark:text-zinc-400">
                             {{ $this->defaultAddress->address }}, {{ $this->defaultAddress->city }},
                             {{ $this->defaultAddress->province }} {{ $this->defaultAddress->postal_code }}
                         </div>

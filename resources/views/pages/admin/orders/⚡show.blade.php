@@ -86,15 +86,23 @@ new #[Layout('layouts.admin')] #[Title('Detail Pesanan')] class extends Componen
                             @endforeach
                         </tbody>
                         <tfoot class="border-t border-zinc-200 dark:border-zinc-700">
-                            @if ($this->order->discount_amount > 0)
+                            @if ($this->order->discount_amount > 0 || $this->order->referral_discount > 0)
                                 <tr>
                                     <td colspan="3" class="px-5 py-2 text-end text-zinc-500">Subtotal</td>
                                     <td class="px-5 py-2 text-end whitespace-nowrap">{{ \App\Support\Rupiah::format($this->order->subtotal()) }}</td>
                                 </tr>
-                                <tr>
-                                    <td colspan="3" class="px-5 py-2 text-end text-zinc-500">Voucher {{ $this->order->voucher_code }}</td>
-                                    <td class="px-5 py-2 text-end font-medium whitespace-nowrap text-green-600">-{{ \App\Support\Rupiah::format($this->order->discount_amount) }}</td>
-                                </tr>
+                                @if ($this->order->discount_amount > 0)
+                                    <tr>
+                                        <td colspan="3" class="px-5 py-2 text-end text-zinc-500">Voucher {{ $this->order->voucher_code }}</td>
+                                        <td class="px-5 py-2 text-end font-medium whitespace-nowrap text-green-600">-{{ \App\Support\Rupiah::format($this->order->discount_amount) }}</td>
+                                    </tr>
+                                @endif
+                                @if ($this->order->referral_discount > 0)
+                                    <tr>
+                                        <td colspan="3" class="px-5 py-2 text-end text-zinc-500">Kode referral {{ $this->order->referral_code }}</td>
+                                        <td class="px-5 py-2 text-end font-medium whitespace-nowrap text-green-600">-{{ \App\Support\Rupiah::format($this->order->referral_discount) }}</td>
+                                    </tr>
+                                @endif
                             @endif
                             <tr>
                                 <td colspan="3" class="px-5 py-3 text-end font-medium">Total</td>

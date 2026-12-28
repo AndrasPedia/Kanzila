@@ -7,7 +7,9 @@ use App\Models\Order;
 use App\Models\SellerProfile;
 use App\Notifications\BuyerNotification;
 use App\Notifications\SellerNotification;
+use App\Services\AffiliateService;
 use App\Support\Rupiah;
+use App\Support\StoreSettings;
 use Illuminate\Support\Facades\Auth;
 
 class OrderObserver
@@ -25,13 +27,39 @@ class OrderObserver
     }
 
     /**
-     * Status berubah: beri tahu pembeli, dan penjual bila pesanan dibatalkan atau selesai.
+     * Pesanan toko penjual yang menjadi Selesai: tetapkan komisinya, sekali saja,
+     * dengan persentase yang berlaku saat itu.
+     */
+    public function updating(Order $order): void
+    {
+        if (
+            ! $order->isDirty('status')
+            || $order->status !== OrderStatus::Completed
+            || $order->seller_profile_id === null
+            || $order->commission_amount !== null
+        ) {
+            return;
+        }
+
+        $rate = StoreSettings::commissionRate();
+
+        $order->commission_rate = $rate;
+        $order->commission_amount = Order::commissionFor($order->total_amount, $rate);
+    }
+
+    /**
+     * Status berubah: beri poin ke affiliate bila pesanan selesai, lalu beri tahu pembeli,
+     * dan penjual bila pesanan dibatalkan atau selesai.
      * Orang yang melakukan perubahan itu sendiri tidak diberi tahu.
      */
     public function updated(Order $order): void
     {
         if (! $order->wasChanged('status')) {
             return;
+        }
+
+        if ($order->status === OrderStatus::Completed) {
+            app(AffiliateService::class)->awardPoints($order);
         }
 
         $actor = (int) Auth::id();

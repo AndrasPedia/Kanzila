@@ -49,25 +49,30 @@ new #[Layout('layouts.admin')] #[Title('Pengguna')] class extends Component {
     }
 }; ?>
 
-<section class="w-full">
+<section class="w-full max-lg:[&_:has(.admin-sticky-filter)]:overflow-clip!">
     <x-admin.panel flush>
-        <div class="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
-            <div class="sm:w-80">
-                <flux:input
-                    wire:model.live.debounce.300ms="search"
-                    icon="magnifying-glass"
-                    placeholder="Cari nama atau email..."
-                />
+        {{-- Filter. HP: cari menempel di bawah header, sisanya ikut bergulir. sm ke atas: satu baris seperti semula. --}}
+        <div class="max-sm:contents sm:flex sm:flex-wrap sm:items-center sm:gap-3 sm:border-b sm:border-zinc-200 sm:p-4 sm:dark:border-zinc-700">
+            <div class="admin-sticky-filter flex items-center gap-2 border-b border-zinc-200 bg-white p-3 max-lg:sticky max-lg:top-[4.25rem] max-lg:z-[3] sm:contents dark:border-zinc-700 dark:bg-zinc-900">
+                <div class="min-w-0 flex-1 sm:w-80 sm:flex-none">
+                    <flux:input
+                        wire:model.live.debounce.300ms="search"
+                        icon="magnifying-glass"
+                        placeholder="Cari nama atau email..."
+                    />
+                </div>
             </div>
 
-            <x-admin.select wire:model.live="role" class="sm:w-auto">
-                <option value="">Semua role</option>
-                @foreach (\App\Enums\UserRole::cases() as $case)
-                    <option value="{{ $case->value }}">{{ $case->label() }}</option>
-                @endforeach
-            </x-admin.select>
+            <div class="flex flex-col gap-3 border-b border-zinc-200 p-3 sm:contents dark:border-zinc-700">
+                <x-admin.select wire:model.live="role" class="sm:w-auto">
+                    <option value="">Semua role</option>
+                    @foreach (\App\Enums\UserRole::cases() as $case)
+                        <option value="{{ $case->value }}">{{ $case->label() }}</option>
+                    @endforeach
+                </x-admin.select>
 
-            <flux:text class="sm:ms-auto">{{ $this->users->total() }} pengguna</flux:text>
+                <flux:text class="sm:ms-auto">{{ $this->users->total() }} pengguna</flux:text>
+            </div>
         </div>
 
         <div class="overflow-x-auto">
@@ -105,9 +110,7 @@ new #[Layout('layouts.admin')] #[Title('Pengguna')] class extends Component {
                             <td class="px-5 py-3">{{ $user->orders_count }}</td>
                             <td class="px-5 py-3 whitespace-nowrap">{{ $user->created_at->format('d/m/Y') }}</td>
                             <td class="px-5 py-3 text-end">
-                                <flux:button size="sm" icon="eye" :href="route('admin.users.show', $user)" wire:navigate>
-                                    Detail
-                                </flux:button>
+                            <flux:button size="sm" icon="eye" :href="route('admin.users.show', $user)" wire:navigate title="Detail" aria-label="Detail" />
                             </td>
                         </tr>
                     @empty

@@ -221,11 +221,15 @@ new #[Layout('layouts.admin')] #[Title('FAQ')] class extends Component {
                             </td>
                             <td class="px-5 py-3">
                                 <div class="flex justify-end gap-2">
-                                    <flux:button size="sm" wire:click="toggle({{ $faq->id }})">
-                                        {{ $faq->is_published ? 'Sembunyikan' : 'Tampilkan' }}
-                                    </flux:button>
-                                    <flux:button size="sm" icon="pencil-square" wire:click="edit({{ $faq->id }})">Edit</flux:button>
-                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $faq->id }})">Hapus</flux:button>
+                                    <flux:button
+                                        size="sm"
+                                        :icon="$faq->is_published ? 'eye-slash' : 'eye'"
+                                        wire:click="toggle({{ $faq->id }})"
+                                        :title="$faq->is_published ? 'Sembunyikan' : 'Tampilkan'"
+                                        :aria-label="$faq->is_published ? 'Sembunyikan' : 'Tampilkan'"
+                                    />
+                                    <flux:button size="sm" icon="pencil-square" wire:click="edit({{ $faq->id }})" title="Edit" aria-label="Edit" />
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $faq->id }})" title="Hapus" aria-label="Hapus" />
                                 </div>
                             </td>
                         </tr>

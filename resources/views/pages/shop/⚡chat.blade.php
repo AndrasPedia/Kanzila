@@ -192,9 +192,9 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
     }
 }; ?>
 
-<div class="mx-auto grid max-w-5xl gap-4 lg:grid-cols-3">
+<div class="mx-auto grid max-w-5xl grid-cols-1 gap-4 lg:grid-cols-3">
     {{-- Daftar percakapan --}}
-    <div class="lg:col-span-1">
+    <div class="min-w-0 lg:col-span-1">
         <x-admin.panel flush>
             <div class="max-h-72 divide-y divide-blue-100 overflow-y-auto dark:divide-zinc-700 lg:max-h-[36rem]">
                 {{-- Admin --}}
@@ -255,9 +255,9 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
     </div>
 
     {{-- Isi percakapan --}}
-    <div class="lg:col-span-2">
+    <div class="min-w-0 lg:col-span-2">
         <x-admin.panel flush wire:key="chat-{{ $this->conversation->id }}">
-            <div class="flex items-center gap-3 border-b border-blue-100 px-5 py-4 dark:border-zinc-700">
+            <div class="flex items-center gap-3 border-b border-blue-100 px-3 py-3 sm:px-5 sm:py-4 dark:border-zinc-700">
                 @if ($this->profile)
                     <x-shop.store-avatar :seller="$this->profile" size="size-11 text-base" />
 
@@ -293,16 +293,16 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                     }).observe(el, { childList: true });
                 "
                 x-on:chat-scroll.window="$nextTick(() => $el.scrollTop = $el.scrollHeight)"
-                class="h-[28rem] space-y-3 overflow-y-auto bg-blue-50/40 px-5 py-4 dark:bg-zinc-900"
+                class="h-[min(28rem,60svh)] space-y-3 overflow-y-auto bg-blue-50/40 px-3 py-4 sm:px-5 dark:bg-zinc-900"
             >
                 @forelse ($this->messages as $message)
                     <div
                         wire:key="msg-{{ $message->id }}"
                         @class(['flex', 'justify-end' => $message->is_from_customer])
                     >
-                        <div class="max-w-[80%]">
+                        <div class="min-w-0 max-w-[85%] sm:max-w-[80%]">
                             <div @class([
-                                'whitespace-pre-line break-words rounded-2xl px-4 py-2 text-sm',
+                                'whitespace-pre-line rounded-2xl px-4 py-2 text-sm [overflow-wrap:anywhere]',
                                 'rounded-br-sm bg-blue-700 text-white' => $message->is_from_customer,
                                 'rounded-bl-sm border border-blue-100 bg-white text-blue-950 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100' => ! $message->is_from_customer,
                             ])>{{ $message->body }}</div>
@@ -327,9 +327,9 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
             </div>
 
             {{-- Kotak tulis pesan --}}
-            <form wire:submit="send" class="border-t border-blue-100 p-4 dark:border-zinc-700" novalidate>
-                <div class="flex items-end gap-3">
-                    <div class="flex-1">
+            <form wire:submit="send" class="border-t border-blue-100 p-3 sm:p-4 dark:border-zinc-700" novalidate>
+                <div class="flex items-end gap-2 sm:gap-3">
+                    <div class="min-w-0 flex-1">
                         <flux:textarea
                             wire:model="body"
                             rows="2"
@@ -343,16 +343,17 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                         type="submit"
                         wire:loading.attr="disabled"
                         wire:target="send"
-                        class="inline-flex items-center gap-2 rounded-full bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                        aria-label="Kirim"
+                        class="inline-flex shrink-0 items-center gap-2 rounded-full bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60 sm:px-5"
                     >
                         <flux:icon name="paper-airplane" class="size-4" />
-                        Kirim
+                        <span class="hidden sm:inline">Kirim</span>
                     </button>
                 </div>
 
                 <flux:error name="body" class="mt-2" />
 
-                <flux:text class="mt-2 text-xs">Enter untuk mengirim, Shift+Enter untuk baris baru.</flux:text>
+                <flux:text class="mt-2 hidden text-xs sm:block">Enter untuk mengirim, Shift+Enter untuk baris baru.</flux:text>
             </form>
         </x-admin.panel>
     </div>

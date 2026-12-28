@@ -24,6 +24,191 @@
             $linkIdle = 'text-blue-100/80 hover:bg-white/10 hover:text-white';
         @endphp
 
+        <style>
+            /* Grid tanpa jumlah kolom dasar punya kolom "otomatis" yang ikut melebar mengikuti isi terlebar.
+               Paksa satu kolom yang boleh menyempit; kelas seperti sm:grid-cols-2 tetap menang karena ada di layer utilities. */
+            @layer base {
+                .user-main .grid {
+                    grid-template-columns: minmax(0, 1fr);
+                }
+            }
+
+            .user-main {
+                min-width: 0;
+            }
+
+            /* Header HP berlatar biru: semua teks dan ikon putih. Lonceng (lingkaran putih) dan avatar tetap gelap. */
+            .user-topbar,
+            .user-topbar * {
+                color: #fff !important;
+            }
+
+            .user-topbar .rounded-full,
+            .user-topbar .rounded-full * {
+                color: #1e3a8a !important;
+            }
+
+            .user-topbar [data-flux-avatar],
+            .user-topbar [data-flux-avatar] * {
+                color: #18181b !important;
+            }
+
+            .user-topbar [data-flux-badge],
+            .user-topbar [data-flux-badge] * {
+                color: #fff !important;
+            }
+
+            /* Modal di HP: kartu kecil di tengah, bukan lembar selebar layar. */
+            @media (max-width: 639.98px) {
+                dialog {
+                    width: calc(100% - 2rem) !important;
+                    max-width: 22rem !important;
+                    margin: auto !important;
+                    padding: 1.25rem !important;
+                    border-radius: 1rem !important;
+                }
+
+                dialog [data-flux-heading] {
+                    font-size: 1rem !important;
+                    line-height: 1.5rem !important;
+                }
+
+                dialog [data-flux-text] {
+                    font-size: 0.8125rem !important;
+                    line-height: 1.25rem !important;
+                }
+
+                dialog [data-flux-button] {
+                    height: 2.25rem !important;
+                    padding-inline: 0.875rem !important;
+                    font-size: 0.8125rem !important;
+                }
+            }
+
+            /* Di bawah 1024px (menu samping jadi laci): isi tidak boleh melebar, tabel jadi kartu ringkas per baris. */
+            @media (max-width: 1023.98px) {
+                .user-main {
+                    overflow-x: clip;
+                }
+
+                .user-main table {
+                    min-width: 0 !important;
+                }
+
+                .user-main table,
+                .user-main tbody {
+                    display: block;
+                    width: 100%;
+                }
+
+                .user-main thead {
+                    position: absolute;
+                    width: 1px;
+                    height: 1px;
+                    overflow: hidden;
+                    clip: rect(0 0 0 0);
+                }
+
+                .user-main table tbody tr {
+                    display: block;
+                    width: calc(100% - 1.5rem) !important;
+                    box-sizing: border-box !important;
+                    margin: 0.5rem 0.75rem !important;
+                    padding: 0.5rem 0.75rem !important;
+                    border: 1px solid #dbeafe !important;
+                    border-radius: 0.75rem !important;
+                    background: #fff !important;
+                }
+
+                .dark .user-main table tbody tr {
+                    border-color: #3f3f46 !important;
+                    background: #27272a !important;
+                }
+
+                .user-main table tbody tr td {
+                    display: block;
+                    border: 0 !important;
+                }
+
+                .user-main table tbody tr td[data-label] {
+                    display: flex !important;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 1rem;
+                    padding: 0.15rem 0 !important;
+                    font-size: 0.875rem;
+                    text-align: right;
+                }
+
+                .user-main table tbody tr td[data-label]::before {
+                    content: attr(data-label);
+                    flex: none;
+                    margin: 0 !important;
+                    font-size: 0.65rem;
+                    letter-spacing: 0.04em;
+                    text-align: left;
+                    text-transform: uppercase;
+                    color: #71717a;
+                }
+
+                .user-main table tbody tr td[data-label] > .flex {
+                    justify-content: flex-end;
+                }
+
+                /* Kolom pertama = judul kartu */
+                .user-main table tbody tr td[data-label]:first-child {
+                    justify-content: flex-start;
+                    padding-bottom: 0.5rem !important;
+                    font-size: 0.95rem;
+                    font-weight: 600;
+                    text-align: left;
+                }
+
+                .user-main table tbody tr td[data-label]:first-child::before {
+                    display: none;
+                }
+
+                .user-main table tbody tr td[data-label]:first-child > .flex {
+                    justify-content: flex-start;
+                }
+
+                /* Kolom Aksi (atau kolom tanpa judul) = deretan tombol selebar kartu */
+                .user-main table tbody tr td[data-label="aksi" i],
+                .user-main table tbody tr td[data-label=""] {
+                    display: block !important;
+                    padding-top: 0.5rem !important;
+                    text-align: left;
+                }
+
+                .user-main table tbody tr td[data-label="aksi" i]::before,
+                .user-main table tbody tr td[data-label=""]::before {
+                    display: none;
+                }
+
+                .user-main table tbody tr td[data-label="aksi" i] > .flex,
+                .user-main table tbody tr td[data-label=""] > .flex {
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
+                    gap: 0.5rem;
+                    width: 100%;
+                }
+
+                .user-main table tbody tr td[data-label="aksi" i] > .flex > *,
+                .user-main table tbody tr td[data-label=""] > .flex > * {
+                    width: 100%;
+                    height: 2.25rem !important;
+                    justify-content: center;
+                    font-size: 0.8125rem;
+                }
+
+                /* Baris kosong ("belum ada data") */
+                .user-main table tbody tr td[data-full] {
+                    padding: 1rem !important;
+                    text-align: center;
+                }
+            }
+        </style>
+
         <flux:sidebar
             sticky
             collapsible="mobile"
@@ -116,6 +301,31 @@
                     </a>
                 @endif
 
+                @if (auth()->user()->isAffiliate())
+                    <a
+                        href="{{ route('affiliate.dashboard') }}"
+                        wire:navigate
+                        class="{{ $linkBase }} border border-white/20 text-white hover:bg-white/10"
+                    >
+                        <flux:icon name="megaphone" class="size-5" />
+                        <span class="flex flex-1 items-center justify-between">
+                            Dashboard Affiliate
+                            <span aria-hidden="true">&rarr;</span>
+                        </span>
+                    </a>
+                @else
+                    @php($affiliateApplyActive = request()->routeIs('affiliate.apply'))
+
+                    <a
+                        href="{{ route('affiliate.apply') }}"
+                        wire:navigate
+                        @class([$linkBase, $linkActive => $affiliateApplyActive, $linkIdle => ! $affiliateApplyActive])
+                    >
+                        <flux:icon name="megaphone" class="size-5" />
+                        Jadi Affiliate
+                    </a>
+                @endif
+
                 <div class="px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-blue-300/70">Akun</div>
 
                 @foreach ($accountMenu as [$label, $icon, $routeName, $patterns])
@@ -143,15 +353,28 @@
             </a>
         </flux:sidebar>
 
-        {{-- Top bar untuk layar kecil --}}
-        <flux:header class="lg:hidden">
+        {{-- Top bar untuk layar kecil: kotak biru --}}
+        <flux:header class="user-topbar sticky top-3 z-[5] mx-3 mt-3 rounded-xl border border-blue-800! bg-blue-700! px-3 shadow-md lg:hidden dark:border-blue-900! dark:bg-blue-800!">
             <flux:sidebar.toggle class="lg:hidden" icon="bars-2" inset="left" />
             <flux:heading class="truncate">{{ $title ?? 'Akun Saya' }}</flux:heading>
             <flux:spacer />
+
+            <a
+                href="{{ route('chat') }}"
+                wire:navigate
+                aria-label="Chat Penjual"
+                class="relative me-2 flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-blue-900"
+            >
+                <flux:icon name="bell" class="size-5" />
+                <span class="absolute -end-1 -top-1">
+                    <livewire:pages::chat.unread-badge />
+                </span>
+            </a>
+
             <x-admin.user-dropdown />
         </flux:header>
 
-        <flux:main>
+        <flux:main class="user-main">
             {{-- Top bar untuk layar besar --}}
             <div class="mb-8 hidden items-center justify-between gap-4 lg:flex">
                 <div>
@@ -186,6 +409,63 @@
                 <flux:toast />
             </flux:toast.group>
         @endpersist
+
+        {{-- Tabel jadi kartu di HP: isi data-label tiap sel dari judul kolomnya (dan tandai sel baris kosong). --}}
+        <script data-navigate-once>
+            (() => {
+                const fill = () => {
+                    document.querySelectorAll('.user-main table').forEach((table) => {
+                        const heads = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent.trim());
+
+                        if (heads.length === 0) {
+                            return;
+                        }
+
+                        table.querySelectorAll('tbody tr').forEach((row) => {
+                            Array.from(row.children).forEach((cell, index) => {
+                                if (cell.tagName !== 'TD') {
+                                    return;
+                                }
+
+                                if (cell.hasAttribute('colspan')) {
+                                    if (! cell.hasAttribute('data-full')) {
+                                        cell.setAttribute('data-full', '');
+                                    }
+
+                                    return;
+                                }
+
+                                const label = heads[index] ?? '';
+
+                                if (cell.getAttribute('data-label') !== label) {
+                                    cell.setAttribute('data-label', label);
+                                }
+                            });
+                        });
+                    });
+                };
+
+                let queued = false;
+
+                const schedule = () => {
+                    if (queued) {
+                        return;
+                    }
+
+                    queued = true;
+
+                    requestAnimationFrame(() => {
+                        queued = false;
+                        fill();
+                    });
+                };
+
+                new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+
+                document.addEventListener('livewire:navigated', schedule);
+                schedule();
+            })();
+        </script>
 
         @fluxScripts
     </body>

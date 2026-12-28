@@ -1,0 +1,26 @@
+﻿
+app\Models\Product.php:69:    public const DISCOUNT_TIMEZONE = 'Asia/Jakarta';
+app\Models\Product.php:232:        return now(self::DISCOUNT_TIMEZONE)->toDateString();
+resources\views\pages\admin\articles\⚡form.blade.php:236:                            type="datetime-local"
+resources\views\pages\admin\orders\⚡index.blade.php:202:                    <flux:input id="date-from" 
+type="date" wire:model.live="dateFrom" class="sm:w-44" />
+resources\views\pages\admin\orders\⚡index.blade.php:207:                    <flux:input id="date-to" 
+type="date" wire:model.live="dateTo" class="sm:w-44" />
+resources\views\pages\admin\products\⚡form.blade.php:372:                                <flux:input 
+wire:model="discount_starts_on" label="Mulai tanggal (opsional)" type="date" />
+resources\views\pages\admin\products\⚡form.blade.php:373:                                <flux:input 
+wire:model="discount_ends_on" label="Sampai tanggal (opsional)" type="date" />
+resources\views\pages\admin\⚡vouchers.blade.php:287:                <flux:input wire:model="starts_on" 
+label="Mulai tanggal (opsional)" type="date" />
+resources\views\pages\admin\⚡vouchers.blade.php:288:                <flux:input wire:model="ends_on" 
+label="Sampai tanggal (opsional)" type="date" />
+resources\views\pages\affiliate\⚡dashboard.blade.php:68:        $monthStart = 
+now(Product::DISCOUNT_TIMEZONE)->startOfMonth()->setTimezone('UTC');
+resources\views\pages\seller\products\⚡form.blade.php:415:                                <flux:input 
+wire:model="discount_starts_on" label="Mulai tanggal (opsional)" type="date" />
+resources\views\pages\seller\products\⚡form.blade.php:416:                                <flux:input 
+wire:model="discount_ends_on" label="Sampai tanggal (opsional)" type="date" />
+resources\views\pages\seller\⚡dashboard.blade.php:33:        $monthStart = 
+now(Product::DISCOUNT_TIMEZONE)->startOfMonth()->setTimezone('UTC');
+
+

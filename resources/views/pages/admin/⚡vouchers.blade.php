@@ -231,9 +231,15 @@ new #[Layout('layouts.admin')] #[Title('Voucher')] class extends Component {
                             <td class="px-5 py-3 whitespace-nowrap"><flux:badge :color="$color">{{ $status }}</flux:badge></td>
                             <td class="px-5 py-3 text-end whitespace-nowrap">
                                 <div class="flex justify-end gap-2">
-                                    <flux:button size="sm" wire:click="toggle({{ $voucher->id }})">{{ $voucher->is_active ? 'Nonaktifkan' : 'Aktifkan' }}</flux:button>
-                                    <flux:button size="sm" wire:click="edit({{ $voucher->id }})">Edit</flux:button>
-                                    <flux:button size="sm" variant="danger" wire:click="confirmDelete({{ $voucher->id }})">Hapus</flux:button>
+                                    <flux:button
+                                        size="sm"
+                                        :icon="$voucher->is_active ? 'pause' : 'play'"
+                                        wire:click="toggle({{ $voucher->id }})"
+                                        :title="$voucher->is_active ? 'Nonaktifkan' : 'Aktifkan'"
+                                        :aria-label="$voucher->is_active ? 'Nonaktifkan' : 'Aktifkan'"
+                                    />
+                                    <flux:button size="sm" icon="pencil-square" wire:click="edit({{ $voucher->id }})" title="Edit" aria-label="Edit" />
+                                    <flux:button size="sm" variant="danger" icon="trash" wire:click="confirmDelete({{ $voucher->id }})" title="Hapus" aria-label="Hapus" />
                                 </div>
                             </td>
                         </tr>
