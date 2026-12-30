@@ -181,16 +181,17 @@ new #[Layout('layouts.admin')] #[Title('Produk')] class extends Component {
                     />
                 </div>
 
-                <flux:button
-                    class="shrink-0 sm:order-last"
-                    variant="primary"
-                    icon="plus"
-                    :href="route('admin.products.create')"
-                    wire:navigate
-                    aria-label="Tambah Produk"
-                >
-                    <span class="hidden sm:inline">Tambah Produk</span>
-                </flux:button>
+                <div class="shrink-0 sm:order-last">
+                    <div class="sm:hidden">
+                        <flux:button variant="primary" icon="plus" :href="route('admin.products.create')" wire:navigate title="Tambah Produk" aria-label="Tambah Produk" />
+                    </div>
+
+                    <div class="hidden sm:block">
+                        <flux:button variant="primary" icon="plus" :href="route('admin.products.create')" wire:navigate>
+                            Tambah Produk
+                        </flux:button>
+                    </div>
+                </div>
             </div>
 
             {{-- Filter kategori, persetujuan, jumlah (ikut bergulir) --}}

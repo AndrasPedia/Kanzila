@@ -217,7 +217,7 @@ new #[Layout('layouts.admin')] #[Title('Dashboard')] class extends Component {
     </div>
 
     {{-- Kartu angka --}}
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+       <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
         @foreach ($this->cards as $card)
             <x-admin.stat-card
                 wire:key="card-{{ $loop->index }}"

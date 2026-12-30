@@ -110,9 +110,15 @@ new #[Layout('layouts.admin')] #[Title('Langganan Email')] class extends Compone
                     />
                 </div>
 
-                <flux:button class="shrink-0 sm:order-last" icon="arrow-down-tray" wire:click="export" aria-label="Unduh CSV">
-                    <span class="hidden sm:inline">Unduh CSV</span>
-                </flux:button>
+                <div class="shrink-0 sm:order-last">
+                    <div class="sm:hidden">
+                        <flux:button icon="arrow-down-tray" wire:click="export" title="Unduh CSV" aria-label="Unduh CSV" />
+                    </div>
+
+                    <div class="hidden sm:block">
+                        <flux:button icon="arrow-down-tray" wire:click="export">Unduh CSV</flux:button>
+                    </div>
+                </div>
             </div>
 
             <div class="border-b border-zinc-200 p-3 sm:contents dark:border-zinc-700">

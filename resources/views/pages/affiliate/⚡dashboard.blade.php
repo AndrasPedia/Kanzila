@@ -203,40 +203,47 @@ new #[Layout('layouts.affiliate')] #[Title('Dashboard Affiliate')] class extends
     }
 }; ?>
 
-<div class="space-y-6">
+<div class="w-full min-w-0 space-y-6">
     @php($profile = $this->profile)
     @php($stats = $this->stats)
     @php($format = fn (int $number): string => number_format($number, 0, ',', '.'))
 
     {{-- Ringkasan --}}
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Total poin</div>
-            <div class="mt-2 text-3xl font-bold text-blue-950 dark:text-white">{{ $format($stats['pointsTotal']) }}</div>
-            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">1 poin = Rp 1</div>
-        </div>
+    <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <x-admin.stat-card
+            label="Total poin"
+            :value="$format($stats['pointsTotal'])"
+            icon="sparkles"
+            change="1 poin = Rp 1"
+        />
 
-        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Poin bulan ini</div>
-            <div class="mt-2 text-3xl font-bold text-blue-950 dark:text-white">{{ $format($stats['pointsMonth']) }}</div>
-            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">dari pesanan selesai</div>
-        </div>
+        <x-admin.stat-card
+            label="Poin bulan ini"
+            :value="$format($stats['pointsMonth'])"
+            icon="calendar-days"
+            tone="success"
+            change="dari pesanan selesai"
+        />
 
-        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Pesanan lewat kodemu</div>
-            <div class="mt-2 text-3xl font-bold text-blue-950 dark:text-white">{{ $format($stats['orders']) }}</div>
-            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">tanpa yang dibatalkan</div>
-        </div>
+        <x-admin.stat-card
+            label="Pesanan lewat kodemu"
+            :value="$format($stats['orders'])"
+            icon="shopping-bag"
+            tone="violet"
+            change="tanpa yang dibatalkan"
+        />
 
-        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Menunggu selesai</div>
-            <div class="mt-2 text-3xl font-bold text-blue-950 dark:text-white">{{ $format($stats['waiting']) }}</div>
-            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">poin masuk saat pesanan selesai</div>
-        </div>
+        <x-admin.stat-card
+            label="Menunggu selesai"
+            :value="$format($stats['waiting'])"
+            icon="clock"
+            tone="warning"
+            change="poin masuk saat pesanan selesai"
+        />
     </div>
 
-    <div class="grid gap-6 lg:grid-cols-3">
-        <div class="space-y-6 lg:col-span-2">
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div class="min-w-0 space-y-6 lg:col-span-2">
             {{-- Riwayat poin --}}
             <x-admin.panel title="Riwayat poin" flush>
                 <div class="overflow-x-auto">
@@ -316,7 +323,7 @@ new #[Layout('layouts.affiliate')] #[Title('Dashboard Affiliate')] class extends
             </x-admin.panel>
         </div>
 
-        <div class="space-y-6">
+        <div class="min-w-0 space-y-6">
             {{-- Kode referral --}}
             <x-admin.panel title="Kode referral" description="Bagikan kode ini ke calon pembeli.">
                 @if ($profile->code)
@@ -324,7 +331,7 @@ new #[Layout('layouts.affiliate')] #[Title('Dashboard Affiliate')] class extends
                         x-data="{ copied: false }"
                         class="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-blue-50 p-4 dark:bg-zinc-800"
                     >
-                        <span class="text-2xl font-bold tracking-widest text-blue-950 dark:text-white">{{ $profile->code }}</span>
+                        <span class="min-w-0 break-all text-2xl font-bold tracking-widest text-blue-950 dark:text-white">{{ $profile->code }}</span>
 
                         <button
                             type="button"

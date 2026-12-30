@@ -101,23 +101,31 @@ new #[Layout('layouts.seller')] #[Title('Produk Saya')] class extends Component 
 }; ?>
 
 <section class="w-full">
-    <x-admin.panel flush>
-        <div class="flex flex-col gap-3 border-b border-blue-100 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
-            <div class="sm:w-72">
-                <flux:input
-                    wire:model.live.debounce.300ms="search"
-                    icon="magnifying-glass"
-                    placeholder="Cari nama produk..."
-                />
-            </div>
+    {{-- Bar cari: menempel di bawah header biru saat halaman digulir di HP --}}
+    <div class="sticky top-[4.5rem] z-[4] mb-4 flex items-center gap-3 rounded-xl border border-blue-100 bg-white p-3 shadow-sm lg:static lg:shadow-none dark:border-zinc-700 dark:bg-zinc-900">
+        <div class="min-w-0 flex-1 sm:max-w-72 sm:flex-none">
+            <flux:input
+                wire:model.live.debounce.300ms="search"
+                icon="magnifying-glass"
+                placeholder="Cari nama produk..."
+            />
+        </div>
 
-            <flux:text class="sm:ms-auto">{{ $this->products->total() }} produk</flux:text>
+        <flux:text class="hidden sm:ms-auto sm:block">{{ $this->products->total() }} produk</flux:text>
 
+        <div class="shrink-0 sm:hidden">
+            <flux:button variant="primary" icon="plus" :href="route('seller.products.create')" wire:navigate title="Tambah Produk" aria-label="Tambah Produk" />
+        </div>
+
+        <div class="hidden shrink-0 sm:block">
             <flux:button variant="primary" icon="plus" :href="route('seller.products.create')" wire:navigate>
                 Tambah Produk
             </flux:button>
         </div>
+        </flux:button>
+    </div>
 
+    <x-admin.panel flush>
         <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
                 <thead class="border-b border-blue-100 text-blue-900/60 dark:border-zinc-700 dark:text-zinc-400">

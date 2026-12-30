@@ -203,8 +203,8 @@ test('the seller dashboard shows what the seller receives', function () {
     Livewire::test('pages::seller.dashboard')
         ->assertSee('Komisi toko saat ini')
         ->assertSee(Rupiah::format(100000))
-        ->assertSee(Rupiah::format(90000))
-        ->assertSee(Rupiah::format(10000));
+        ->assertSee('Diterima '.Rupiah::format(90000))
+        ->assertDontSee('(komisi');
 });
 
 test('the seller dashboard hides the commission note when there is none', function () {

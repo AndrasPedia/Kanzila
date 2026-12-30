@@ -89,7 +89,7 @@ new #[Layout('layouts.seller')] #[Title('Toko Saya')] class extends Component {
     }
 }; ?>
 
-<div class="space-y-6">
+<div class="w-full min-w-0 space-y-6">
     @php($sales = $this->sales)
     @php($products = $this->products)
     @php($commissionRate = \App\Support\StoreSettings::commissionRate())
@@ -100,61 +100,42 @@ new #[Layout('layouts.seller')] #[Title('Toko Saya')] class extends Component {
         </div>
     @endif
 
-    {{-- Ringkasan --}}
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <a
-            href="{{ route('seller.orders.index', ['status' => 'pending']) }}"
-            wire:navigate
-            @class([
-                'rounded-2xl border bg-white p-5 transition hover:shadow-sm dark:bg-zinc-900',
-                'border-amber-300 ring-2 ring-amber-100' => $sales['pending'] > 0,
-                'border-blue-100 dark:border-zinc-700' => $sales['pending'] === 0,
-            ])
-        >
-            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Menunggu konfirmasi</div>
-            <div class="mt-2 text-3xl font-bold text-blue-950 dark:text-white">{{ $sales['pending'] }}</div>
-            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">pesanan baru</div>
+       {{-- Ringkasan --}}
+    <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+         <a href="{{ route('seller.orders.index', ['status' => 'pending']) }}" wire:navigate class="block h-full min-w-0">
+            <x-admin.stat-card
+                class="h-full"
+                label="Menunggu konfirmasi"
+                :value="$sales['pending']"
+                icon="clock"
+                :tone="$sales['pending'] > 0 ? 'warning' : 'default'"
+                :class="$sales['pending'] > 0 ? 'h-full border-amber-300!' : 'h-full'"
+            />
         </a>
 
-        <a
-            href="{{ route('seller.orders.index', ['status' => 'processing']) }}"
-            wire:navigate
-            class="rounded-2xl border border-blue-100 bg-white p-5 transition hover:shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
-        >
-            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Siap dikirim</div>
-            <div class="mt-2 text-3xl font-bold text-blue-950 dark:text-white">{{ $sales['processing'] }}</div>
-            <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">sedang diproses</div>
+        <a href="{{ route('seller.orders.index', ['status' => 'processing']) }}" wire:navigate class="block h-full min-w-0">
+            <x-admin.stat-card class="h-full" label="Siap dikirim" :value="$sales['processing']" icon="truck" />
         </a>
 
-        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Penjualan bulan ini</div>
-            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($sales['salesMonth']) }}</div>
-            @if ($sales['commissionMonth'] > 0)
-                <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">
-                    Diterima {{ \App\Support\Rupiah::format($sales['salesMonth'] - $sales['commissionMonth']) }}
-                    (komisi {{ \App\Support\Rupiah::format($sales['commissionMonth']) }})
-                </div>
-            @else
-                <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">pesanan selesai</div>
-            @endif
-        </div>
+        <x-admin.stat-card
+            label="Penjualan bulan ini"
+            :value="\App\Support\Rupiah::format($sales['salesMonth'])"
+            icon="banknotes"
+            tone="success"
+            :change="$sales['commissionMonth'] > 0 ? 'Diterima '.\App\Support\Rupiah::format($sales['salesMonth'] - $sales['commissionMonth']) : null"
+        />
 
-        <div class="rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <div class="text-sm text-blue-900/70 dark:text-zinc-400">Total penjualan</div>
-            <div class="mt-2 text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($sales['salesTotal']) }}</div>
-            @if ($sales['commissionTotal'] > 0)
-                <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">
-                    Diterima {{ \App\Support\Rupiah::format($sales['salesTotal'] - $sales['commissionTotal']) }}
-                    (komisi {{ \App\Support\Rupiah::format($sales['commissionTotal']) }})
-                </div>
-            @else
-                <div class="mt-1 text-xs text-blue-900/60 dark:text-zinc-500">pesanan selesai</div>
-            @endif
-        </div>
+        <x-admin.stat-card
+            label="Total penjualan"
+            :value="\App\Support\Rupiah::format($sales['salesTotal'])"
+            icon="chart-bar"
+            tone="violet"
+            :change="$sales['commissionTotal'] > 0 ? 'Diterima '.\App\Support\Rupiah::format($sales['salesTotal'] - $sales['commissionTotal']) : null"
+        />
     </div>
 
-    <div class="grid gap-6 lg:grid-cols-3">
-        <div class="space-y-6 lg:col-span-2">
+        <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div class="min-w-0 space-y-6 lg:col-span-2">
             {{-- Pesanan terbaru --}}
             <x-admin.panel title="Pesanan Terbaru" flush>
                 <div class="overflow-x-auto">
@@ -198,7 +179,7 @@ new #[Layout('layouts.seller')] #[Title('Toko Saya')] class extends Component {
             </x-admin.panel>
         </div>
 
-        <div class="space-y-6">
+        <div class="min-w-0 space-y-6">
             {{-- Produk --}}
             <x-admin.panel title="Produk">
                 <dl class="space-y-3 text-sm">

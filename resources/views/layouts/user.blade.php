@@ -53,6 +53,25 @@
                 color: #18181b !important;
             }
 
+            .user-topbar a.rounded-full {
+                background-color: #fff !important;
+                border-color: #dbeafe !important;
+            }
+
+            .user-topbar [data-flux-avatar] {
+                background-color: #fff !important;
+            }
+
+            .user-topbar [data-flux-menu],
+            .user-topbar [data-flux-menu] * {
+                color: #27272a !important;
+            }
+
+            .dark .user-topbar [data-flux-menu],
+            .dark .user-topbar [data-flux-menu] * {
+                color: #fafafa !important;
+            }
+
             .user-topbar [data-flux-badge],
             .user-topbar [data-flux-badge] * {
                 color: #fff !important;
@@ -351,6 +370,17 @@
                 Lihat Toko
                 <span aria-hidden="true">&rarr;</span>
             </a>
+                    {{-- Tombol tema untuk HP; di desktop tombolnya ada di bar atas --}}
+            <button
+                type="button"
+                x-data
+                x-on:click="$flux.dark = ! $flux.dark"
+                class="mt-2 flex w-full items-center gap-3 rounded-lg border border-white/20 px-3 py-2.5 text-sm font-medium text-white transition hover:bg-white/10 lg:hidden"
+            >
+                <flux:icon name="moon" class="size-5 dark:hidden" />
+                <flux:icon name="sun" class="hidden size-5 dark:block" />
+                <span x-text="$flux.dark ? 'Tema terang' : 'Tema gelap'">Tema gelap</span>
+            </button>
         </flux:sidebar>
 
         {{-- Top bar untuk layar kecil: kotak biru --}}
@@ -385,6 +415,7 @@
                 </div>
 
                 <div class="ml-auto flex items-center gap-3">
+                                        <x-theme-toggle class="border border-blue-100 bg-white dark:border-zinc-700 dark:bg-zinc-800" />
                     <a
                         href="{{ route('chat') }}"
                         wire:navigate

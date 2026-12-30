@@ -204,7 +204,7 @@ new #[Layout('layouts.admin')] #[Title('Penjual')] class extends Component {
     </div>
 
     {{-- Tab status --}}
-    <div class="flex flex-wrap gap-2">
+    <div class="sticky top-[4.5rem] z-[4] flex gap-2 overflow-x-auto whitespace-nowrap rounded-xl border border-blue-100 bg-white p-2 shadow-sm lg:static lg:flex-wrap lg:overflow-visible lg:whitespace-normal lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none dark:border-zinc-700 dark:bg-zinc-900 dark:lg:bg-transparent">
         @foreach ([['pending', 'Menunggu'], ['approved', 'Disetujui'], ['rejected', 'Ditolak'], ['suspended', 'Ditangguhkan'], ['all', 'Semua']] as [$value, $label])
             <button
                 type="button"

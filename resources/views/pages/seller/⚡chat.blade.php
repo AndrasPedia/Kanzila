@@ -271,24 +271,23 @@ new #[Layout('layouts.seller')] #[Title('Pesan')] class extends Component {
                         <div class="min-w-0 flex-1">
                             <flux:textarea
                                 wire:model="body"
-                                rows="2"
+                                rows="1"
                                 resize="none"
+                                style="field-sizing: content; min-height: 2.5rem; max-height: 10rem; padding-block: 0.4375rem; overflow-y: auto;"
                                 placeholder="Tulis balasan..."
                                 x-on:keydown.enter="if (! $event.shiftKey) { $event.preventDefault(); $wire.reply() }"
                             />
                         </div>
 
-                        <flux:button
-                            class="shrink-0"
-                            type="submit"
-                            variant="primary"
-                            icon="paper-airplane"
-                            wire:loading.attr="disabled"
-                            wire:target="reply"
-                            aria-label="Balas"
-                        >
-                            <span class="hidden sm:inline">Balas</span>
-                        </flux:button>
+                        <div class="shrink-0">
+                            <div class="sm:hidden">
+                                <flux:button type="submit" variant="primary" icon="paper-airplane" wire:loading.attr="disabled" wire:target="reply" title="Balas" aria-label="Balas" />
+                            </div>
+
+                            <div class="hidden sm:block">
+                                <flux:button type="submit" variant="primary" icon="paper-airplane" wire:loading.attr="disabled" wire:target="reply">Balas</flux:button>
+                            </div>
+                        </div>
                     </div>
 
                     <flux:error name="body" class="mt-2" />

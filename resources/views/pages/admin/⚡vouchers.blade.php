@@ -8,11 +8,15 @@ use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
 new #[Layout('layouts.admin')] #[Title('Voucher')] class extends Component {
     use WithPagination;
+
+    #[Url]
+    public string $search = '';
 
     #[Locked]
     public ?int $editingId = null;
@@ -31,13 +35,23 @@ new #[Layout('layouts.admin')] #[Title('Voucher')] class extends Component {
     public string $ends_on = '';
     public bool $is_active = true;
 
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
     /**
      * @return LengthAwarePaginator<int, Voucher>
      */
     #[Computed]
     public function vouchers(): LengthAwarePaginator
     {
-        return Voucher::query()->latest('id')->paginate(10);
+        $keyword = trim($this->search);
+
+        return Voucher::query()
+            ->when($keyword !== '', fn ($query) => $query->where('code', 'like', '%'.$keyword.'%'))
+            ->latest('id')
+            ->paginate(10);
     }
 
     /**
@@ -194,11 +208,28 @@ new #[Layout('layouts.admin')] #[Title('Voucher')] class extends Component {
 }; ?>
 
 <section class="w-full">
-    <x-admin.panel title="Voucher" description="Kode potongan harga yang bisa dipakai pelanggan saat checkout." :flush="true">
-        <x-slot:action>
-            <flux:button variant="primary" wire:click="create">Tambah Voucher</flux:button>
-        </x-slot:action>
+    {{-- Bar cari + tambah: menempel di bawah header biru saat halaman digulir di HP --}}
+    <div class="sticky top-[4.5rem] z-[4] mb-4 flex items-center gap-3 rounded-xl border border-blue-100 bg-white p-3 shadow-sm lg:static lg:shadow-none dark:border-zinc-700 dark:bg-zinc-900">
+        <div class="min-w-0 flex-1 sm:max-w-72 sm:flex-none">
+            <flux:input
+                wire:model.live.debounce.300ms="search"
+                icon="magnifying-glass"
+                placeholder="Cari kode voucher..."
+            />
+        </div>
 
+        <flux:text class="hidden sm:ms-auto sm:block">{{ $this->vouchers->total() }} voucher</flux:text>
+
+        <div class="shrink-0 sm:hidden">
+            <flux:button variant="primary" icon="plus" wire:click="create" title="Tambah Voucher" aria-label="Tambah Voucher" />
+        </div>
+
+        <div class="hidden shrink-0 sm:block">
+            <flux:button variant="primary" icon="plus" wire:click="create">Tambah Voucher</flux:button>
+        </div>
+    </div>
+
+    <x-admin.panel title="Voucher" description="Kode potongan harga yang bisa dipakai pelanggan saat checkout." :flush="true">
         <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
                 <thead class="bg-blue-50/60 text-xs uppercase tracking-wide text-blue-900/70 dark:bg-zinc-800 dark:text-zinc-400">

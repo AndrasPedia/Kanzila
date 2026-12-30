@@ -23,8 +23,13 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
 
     public string $body = '';
 
+    /** Hanya memengaruhi tampilan HP: true = percakapan terbuka, false = daftar percakapan. */
+    public bool $opened = false;
+
     public function mount(): void
     {
+        $this->opened = request()->filled('toko');
+
         $this->prefillFromProduct();
         $this->markRead();
     }
@@ -48,6 +53,7 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
         }
 
         $this->body = 'Halo, saya ingin bertanya tentang produk "'.$product->name.'". ';
+        $this->opened = true;
 
         $seller = $product->seller;
 
@@ -144,11 +150,20 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
     public function openThread(string $slug): void
     {
         $this->store = $slug;
+        $this->opened = true;
         $this->reset('body');
 
         unset($this->profile, $this->conversation, $this->messages, $this->threads, $this->shopUnread);
 
         $this->markRead();
+    }
+
+    /**
+     * Kembali ke daftar percakapan (tombol kembali di HP).
+     */
+    public function close(): void
+    {
+        $this->opened = false;
     }
 
     /**
@@ -193,10 +208,13 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
 }; ?>
 
 <div class="mx-auto grid max-w-5xl grid-cols-1 gap-4 lg:grid-cols-3">
-    {{-- Daftar percakapan --}}
-    <div class="min-w-0 lg:col-span-1">
-        <x-admin.panel flush>
-            <div class="max-h-72 divide-y divide-blue-100 overflow-y-auto dark:divide-zinc-700 lg:max-h-[36rem]">
+    {{-- Daftar percakapan. Di HP disembunyikan saat sebuah percakapan terbuka. --}}
+    <div @class([
+        'min-w-0 lg:col-span-1',
+        'hidden lg:block' => $opened,
+    ])>
+        <div class="overflow-hidden rounded-2xl border border-blue-100 bg-white lg:flex lg:h-[calc(100svh-9rem)] lg:min-h-[26rem] lg:flex-col dark:border-zinc-700 dark:bg-zinc-900">
+            <div class="max-h-[calc(100svh-9rem)] divide-y divide-blue-100 overflow-y-auto overscroll-contain lg:max-h-none lg:min-h-0 lg:flex-1 dark:divide-zinc-700">
                 {{-- Admin --}}
                 <button
                     type="button"
@@ -204,7 +222,7 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                     wire:key="thread-shop"
                     @class([
                         'flex w-full items-center gap-3 px-4 py-3 text-start transition hover:bg-blue-50 dark:hover:bg-zinc-800',
-                        'bg-blue-50 dark:bg-zinc-800' => $this->profile === null,
+                        'lg:bg-blue-50 lg:dark:bg-zinc-800' => $this->profile === null,
                     ])
                 >
                     <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 dark:bg-zinc-700">
@@ -220,11 +238,16 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
 
                 {{-- Toko baru yang belum ada pesannya --}}
                 @if ($this->profile && ! $this->threads->contains('seller_profile_id', $this->profile->id))
-                    <div wire:key="thread-new" class="flex w-full items-center gap-3 bg-blue-50 px-4 py-3 dark:bg-zinc-800">
+                    <button
+                        type="button"
+                        wire:click="openThread('{{ $this->profile->slug }}')"
+                        wire:key="thread-new"
+                        class="flex w-full items-center gap-3 px-4 py-3 text-start transition hover:bg-blue-50 lg:bg-blue-50 dark:hover:bg-zinc-800 lg:dark:bg-zinc-800"
+                    >
                         <x-shop.store-avatar :seller="$this->profile" size="size-9 text-sm" />
                         <span class="min-w-0 flex-1 truncate text-sm font-medium text-blue-950 dark:text-white">{{ $this->profile->store_name }}</span>
                         <flux:badge size="sm">Baru</flux:badge>
-                    </div>
+                    </button>
                 @endif
 
                 {{-- Toko penjual --}}
@@ -235,7 +258,7 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                         wire:key="thread-{{ $thread->id }}"
                         @class([
                             'flex w-full items-center gap-3 px-4 py-3 text-start transition hover:bg-blue-50 dark:hover:bg-zinc-800',
-                            'bg-blue-50 dark:bg-zinc-800' => $this->profile?->id === $thread->seller_profile_id,
+                            'lg:bg-blue-50 lg:dark:bg-zinc-800' => $this->profile?->id === $thread->seller_profile_id,
                         ])
                     >
                         <x-shop.store-avatar :seller="$thread->seller" size="size-9 text-sm" />
@@ -251,19 +274,28 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                     </button>
                 @endforeach
             </div>
-        </x-admin.panel>
+        </div>
     </div>
 
-    {{-- Isi percakapan --}}
-    <div class="min-w-0 lg:col-span-2">
-        <x-admin.panel flush wire:key="chat-{{ $this->conversation->id }}">
-            <div class="flex items-center gap-3 border-b border-blue-100 px-3 py-3 sm:px-5 sm:py-4 dark:border-zinc-700">
+    {{-- Isi percakapan. Di HP tampil sebagai kartu penuh layar saat dibuka. --}}
+    <div @class([
+        'min-w-0 lg:col-span-2',
+        'hidden lg:block' => ! $opened,
+        'fixed inset-x-3 bottom-3 top-[4.5rem] z-[4] lg:static lg:z-auto' => $opened,
+    ])>
+        <div
+            wire:key="chat-{{ $this->conversation->id }}"
+            class="flex h-full flex-col overflow-hidden rounded-2xl border border-blue-100 bg-white lg:h-[calc(100svh-9rem)] lg:min-h-[26rem] dark:border-zinc-700 dark:bg-zinc-900"
+        >
+            <div class="flex shrink-0 items-center gap-2 border-b border-blue-100 px-3 py-3 sm:gap-3 sm:px-5 sm:py-4 dark:border-zinc-700">
+                <flux:button class="shrink-0 lg:hidden" size="sm" icon="arrow-left" variant="ghost" wire:click="close" aria-label="Kembali" />
+
                 @if ($this->profile)
                     <x-shop.store-avatar :seller="$this->profile" size="size-11 text-base" />
 
                     <div class="min-w-0 flex-1">
                         <div class="truncate text-lg font-semibold text-blue-950 dark:text-white">{{ $this->profile->store_name }}</div>
-                        <p class="text-sm text-blue-900/70 dark:text-zinc-400">Tanyakan produk atau pesanan Anda kepada penjual toko ini.</p>
+                        <p class="hidden text-sm text-blue-900/70 sm:block dark:text-zinc-400">Tanyakan produk atau pesanan Anda kepada penjual toko ini.</p>
                     </div>
 
                     <a href="{{ route('store.show', $this->profile->slug) }}" wire:navigate class="shrink-0 text-sm font-medium text-blue-700 hover:underline">Lihat toko</a>
@@ -272,9 +304,9 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                         <flux:icon name="building-storefront" class="size-6" />
                     </div>
 
-                    <div class="min-w-0">
+                    <div class="min-w-0 flex-1">
                         <div class="truncate text-lg font-semibold text-blue-950 dark:text-white">{{ config('app.name') }}</div>
-                        <p class="text-sm text-blue-900/70 dark:text-zinc-400">Tanyakan produk atau pesanan Anda kepada penjual.</p>
+                        <p class="hidden text-sm text-blue-900/70 sm:block dark:text-zinc-400">Tanyakan produk atau pesanan Anda kepada penjual.</p>
                     </div>
                 @endif
             </div>
@@ -293,7 +325,7 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                     }).observe(el, { childList: true });
                 "
                 x-on:chat-scroll.window="$nextTick(() => $el.scrollTop = $el.scrollHeight)"
-                class="h-[min(28rem,60svh)] space-y-3 overflow-y-auto bg-blue-50/40 px-3 py-4 sm:px-5 dark:bg-zinc-900"
+                class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-blue-50/40 px-3 py-4 sm:px-5 dark:bg-zinc-900"
             >
                 @forelse ($this->messages as $message)
                     <div
@@ -327,13 +359,14 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
             </div>
 
             {{-- Kotak tulis pesan --}}
-            <form wire:submit="send" class="border-t border-blue-100 p-3 sm:p-4 dark:border-zinc-700" novalidate>
+            <form wire:submit="send" class="shrink-0 border-t border-blue-100 p-3 sm:p-4 dark:border-zinc-700" novalidate>
                 <div class="flex items-end gap-2 sm:gap-3">
                     <div class="min-w-0 flex-1">
                         <flux:textarea
                             wire:model="body"
-                            rows="2"
+                            rows="1"
                             resize="none"
+                            style="field-sizing: content; min-height: 2.5rem; max-height: 10rem; padding-block: 0.4375rem; overflow-y: auto;"
                             placeholder="Tulis pesan..."
                             x-on:keydown.enter="if (! $event.shiftKey) { $event.preventDefault(); $wire.send() }"
                         />
@@ -344,7 +377,7 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                         wire:loading.attr="disabled"
                         wire:target="send"
                         aria-label="Kirim"
-                        class="inline-flex shrink-0 items-center gap-2 rounded-full bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60 sm:px-5"
+                        class="inline-flex size-10 shrink-0 items-center justify-center gap-2 rounded-full bg-blue-700 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5"
                     >
                         <flux:icon name="paper-airplane" class="size-4" />
                         <span class="hidden sm:inline">Kirim</span>
@@ -355,6 +388,6 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
 
                 <flux:text class="mt-2 hidden text-xs sm:block">Enter untuk mengirim, Shift+Enter untuk baris baru.</flux:text>
             </form>
-        </x-admin.panel>
+        </div>
     </div>
 </div>

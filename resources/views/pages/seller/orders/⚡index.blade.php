@@ -84,8 +84,21 @@ new #[Layout('layouts.seller')] #[Title('Pesanan Masuk')] class extends Componen
 }; ?>
 
 <section class="w-full">
+    {{-- Bar cari: menempel di bawah header biru saat halaman digulir di HP --}}
+    <div class="sticky top-[4.5rem] z-[4] mb-4 flex items-center gap-3 rounded-xl border border-blue-100 bg-white p-3 shadow-sm lg:static lg:shadow-none dark:border-zinc-700 dark:bg-zinc-900">
+        <div class="min-w-0 flex-1 sm:max-w-80 sm:flex-none">
+            <flux:input
+                wire:model.live.debounce.300ms="search"
+                icon="magnifying-glass"
+                placeholder="Cari nomor pesanan atau nama penerima..."
+            />
+        </div>
+
+        <flux:text class="shrink-0 sm:ms-auto">{{ $this->orders->total() }} pesanan</flux:text>
+    </div>
+
     <x-admin.panel flush>
-        <div class="flex flex-wrap gap-2 border-b border-blue-100 p-4 dark:border-zinc-700">
+        <div class="flex gap-2 overflow-x-auto whitespace-nowrap border-b border-blue-100 p-4 lg:flex-wrap dark:border-zinc-700">
             <button
                 type="button"
                 wire:click="$set('status', '')"
@@ -112,18 +125,6 @@ new #[Layout('layouts.seller')] #[Title('Pesanan Masuk')] class extends Componen
                     {{ $case->label() }} ({{ $this->counts[$case->value] ?? 0 }})
                 </button>
             @endforeach
-        </div>
-
-        <div class="flex flex-col gap-3 border-b border-blue-100 p-4 sm:flex-row sm:items-center dark:border-zinc-700">
-            <div class="sm:w-80">
-                <flux:input
-                    wire:model.live.debounce.300ms="search"
-                    icon="magnifying-glass"
-                    placeholder="Cari nomor pesanan atau nama penerima..."
-                />
-            </div>
-
-            <flux:text class="sm:ms-auto">{{ $this->orders->total() }} pesanan</flux:text>
         </div>
 
         <div class="overflow-x-auto">

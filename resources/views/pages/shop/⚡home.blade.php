@@ -108,11 +108,21 @@ new #[Layout('layouts.shop')] #[Title('Beranda')] class extends Component {
             </div>
         </div>
 
-        <div class="relative mx-auto aspect-[5/4] w-full max-w-lg overflow-hidden rounded-t-[8rem] rounded-b-3xl bg-blue-50 dark:bg-zinc-800" aria-hidden="true">
-            <div class="absolute end-10 top-10 size-10 rounded-full bg-white dark:bg-zinc-700"></div>
-            <div class="absolute bottom-0 start-[18%] h-[62%] w-[38%] rounded-t-full bg-blue-800"></div>
-            <div class="absolute bottom-0 start-[52%] h-[42%] w-[28%] rounded-t-full bg-blue-950"></div>
-        </div>
+        @php
+            $heroImageUrl = \App\Support\StoreSettings::heroImageUrl();
+        @endphp
+
+        @if ($heroImageUrl)
+            <div class="relative mx-auto aspect-[5/4] w-full max-w-lg overflow-hidden rounded-t-[8rem] rounded-b-3xl bg-blue-50 dark:bg-zinc-800">
+                <img src="{{ $heroImageUrl }}" alt="{{ config('app.name') }}" class="absolute inset-0 size-full object-cover">
+            </div>
+        @else
+            <div class="relative mx-auto aspect-[5/4] w-full max-w-lg overflow-hidden rounded-t-[8rem] rounded-b-3xl bg-blue-50 dark:bg-zinc-800" aria-hidden="true">
+                <div class="absolute end-10 top-10 size-10 rounded-full bg-white dark:bg-zinc-700"></div>
+                <div class="absolute bottom-0 start-[18%] h-[62%] w-[38%] rounded-t-full bg-blue-800"></div>
+                <div class="absolute bottom-0 start-[52%] h-[42%] w-[28%] rounded-t-full bg-blue-950"></div>
+            </div>
+        @endif
     </section>
 
     {{-- Kategori --}}

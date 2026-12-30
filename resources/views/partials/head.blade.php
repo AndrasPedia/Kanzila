@@ -19,4 +19,11 @@
 @fonts
 
 @vite(['resources/css/app.css', 'resources/js/app.js'])
+<script>
+    try {
+        if (localStorage.getItem('flux.appearance') === null) {
+            localStorage.setItem('flux.appearance', 'light');
+        }
+    } catch (e) {}
+</script>
 @fluxAppearance

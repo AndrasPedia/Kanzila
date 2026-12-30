@@ -18,6 +18,8 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
 
     public ?TemporaryUploadedFile $logo = null;
 
+    public ?TemporaryUploadedFile $heroImage = null;
+
     public string $commissionRate = '0';
 
     public string $referralDiscountRate = '0';
@@ -67,6 +69,7 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         return [
             'name' => ['required', 'string', 'min:2', 'max:60'],
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+            'heroImage' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'commissionRate' => ['nullable', 'numeric', 'min:0', 'max:50', 'decimal:0,2'],
             'referralDiscountRate' => ['nullable', 'numeric', 'min:0', 'max:20', 'decimal:0,2'],
             'affiliatePointRate' => ['nullable', 'numeric', 'min:0', 'max:50', 'decimal:0,2'],
@@ -90,6 +93,7 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         return [
             'name' => 'nama toko',
             'logo' => 'logo',
+            'heroImage' => 'gambar beranda',
             'commissionRate' => 'komisi',
             'referralDiscountRate' => 'diskon referral',
             'affiliatePointRate' => 'poin affiliate',
@@ -126,9 +130,20 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         return StoreSettings::logoUrl();
     }
 
+    #[Computed]
+    public function heroImageUrl(): ?string
+    {
+        return StoreSettings::heroImageUrl();
+    }
+
     public function updatedLogo(): void
     {
         $this->validateOnly('logo');
+    }
+
+    public function updatedHeroImage(): void
+    {
+        $this->validateOnly('heroImage');
     }
 
     /**
@@ -153,21 +168,49 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         $this->validate();
 
         $path = StoreSettings::logoPath();
+        $heroPath = StoreSettings::heroImagePath();
+
+        $newLogo = null;
+        $newHero = null;
 
         if ($this->logo) {
-            $newPath = $this->logo->store('store', 'public');
+            $newLogo = $this->logo->store('store', 'public');
 
-            if ($newPath === false) {
+            if ($newLogo === false) {
                 $this->addError('logo', 'Logo gagal disimpan. Coba lagi.');
 
                 return;
             }
+        }
 
+        if ($this->heroImage) {
+            $newHero = $this->heroImage->store('store', 'public');
+
+            if ($newHero === false) {
+                if ($newLogo) {
+                    Storage::disk('public')->delete($newLogo);
+                }
+
+                $this->addError('heroImage', 'Gambar beranda gagal disimpan. Coba lagi.');
+
+                return;
+            }
+        }
+
+        if ($newLogo) {
             if ($path) {
                 Storage::disk('public')->delete($path);
             }
 
-            $path = $newPath;
+            $path = $newLogo;
+        }
+
+        if ($newHero) {
+            if ($heroPath) {
+                Storage::disk('public')->delete($heroPath);
+            }
+
+            $heroPath = $newHero;
         }
 
         $clean = fn (string $value): ?string => filled(trim($value)) ? trim($value) : null;
@@ -175,6 +218,7 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         StoreSettings::put([
             'store_name' => trim($this->name),
             'store_logo' => $path,
+            'hero_image' => $heroPath,
             'commission_rate' => $this->storeRate($this->commissionRate),
             'referral_discount_rate' => $this->storeRate($this->referralDiscountRate),
             'affiliate_point_rate' => $this->storeRate($this->affiliatePointRate),
@@ -188,7 +232,7 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
             'footer_copyright' => $clean($this->footerCopyright),
         ]);
 
-        $this->reset('logo');
+        $this->reset(['logo', 'heroImage']);
 
         Flux::toast(variant: 'success', text: 'Pengaturan toko disimpan.');
 
@@ -209,6 +253,23 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         $this->reset('logo');
 
         Flux::toast(variant: 'success', text: 'Logo toko dihapus.');
+
+        $this->redirectRoute('admin.store', navigate: true);
+    }
+
+    public function removeHeroImage(): void
+    {
+        $path = StoreSettings::heroImagePath();
+
+        if ($path) {
+            Storage::disk('public')->delete($path);
+        }
+
+        StoreSettings::put(['hero_image' => null]);
+
+        $this->reset('heroImage');
+
+        Flux::toast(variant: 'success', text: 'Gambar beranda dihapus.');
 
         $this->redirectRoute('admin.store', navigate: true);
     }
@@ -275,6 +336,51 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
                         <span class="text-xl font-bold tracking-tight text-blue-800 dark:text-blue-400">{{ filled($name) ? $name : '...' }}</span>
                     </div>
                 </div>
+            </div>
+        </x-admin.panel>
+
+        <x-admin.panel title="Gambar beranda" description="Gambar di kotak kanan bagian atas beranda toko. Bila kosong, tampil ilustrasi bawaan.">
+            <div class="mt-5 space-y-4">
+                <div class="relative aspect-[5/4] w-full max-w-sm overflow-hidden rounded-t-[5rem] rounded-b-2xl border border-blue-100 bg-blue-50 dark:border-zinc-700 dark:bg-zinc-800">
+                    @if ($heroImage && ! $errors->has('heroImage'))
+                        <img src="{{ $heroImage->temporaryUrl() }}" alt="Pratinjau gambar beranda" class="size-full object-cover">
+                    @elseif ($this->heroImageUrl)
+                        <img src="{{ $this->heroImageUrl }}" alt="Gambar beranda saat ini" class="size-full object-cover">
+                    @else
+                        <div class="flex size-full items-center justify-center">
+                            <flux:icon name="photo" class="size-10 text-blue-300" />
+                        </div>
+                    @endif
+                </div>
+
+                <div class="space-y-2">
+                    <input
+                        type="file"
+                        wire:model="heroImage"
+                        accept="image/png,image/jpeg,image/webp"
+                        class="block w-full text-sm text-blue-900/80 file:me-3 file:rounded-full file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-sm file:font-medium file:text-blue-800 hover:file:bg-blue-100 dark:text-zinc-300"
+                    >
+
+                    <p class="text-xs text-blue-900/60 dark:text-zinc-400">
+                        JPG, PNG, atau WebP, maksimal 2 MB. Perbandingan 5:4 (misalnya 1000x800 px) paling pas;
+                        gambar lain akan dipotong di tepinya. Klik Simpan untuk menerapkan.
+                    </p>
+
+                    @if ($this->heroImageUrl)
+                        <button
+                            type="button"
+                            wire:click="removeHeroImage"
+                            wire:confirm="Hapus gambar beranda?"
+                            class="text-sm font-medium text-red-600 hover:underline"
+                        >
+                            Hapus gambar
+                        </button>
+                    @endif
+                </div>
+
+                <div wire:loading wire:target="heroImage" class="text-sm text-blue-900/60">Mengunggah...</div>
+
+                <flux:error name="heroImage" />
             </div>
         </x-admin.panel>
 
@@ -360,7 +466,7 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
             <div class="mt-5 space-y-5">
                 <flux:textarea wire:model="footerAbout" label="Deskripsi toko" rows="3" />
 
-                <div class="grid gap-5 sm:grid-cols-2">
+                <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
                     <flux:input wire:model="footerEmail" label="Email" type="email" placeholder="halo@tokomu.com" />
                     <flux:input wire:model="footerPhone" label="Telepon" type="text" placeholder="+62 812 3456 7890" />
                 </div>
@@ -379,7 +485,7 @@ new #[Layout('layouts.admin')] #[Title('Pengaturan Toko')] class extends Compone
         <button
             type="submit"
             wire:loading.attr="disabled"
-            wire:target="save,logo"
+            wire:target="save,logo,heroImage"
             class="inline-flex items-center rounded-full bg-blue-700 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
         >
             Simpan

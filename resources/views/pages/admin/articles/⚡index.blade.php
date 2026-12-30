@@ -106,16 +106,17 @@ new #[Layout('layouts.admin')] #[Title('Artikel')] class extends Component {
                     />
                 </div>
 
-                <flux:button
-                    class="shrink-0 sm:order-last"
-                    variant="primary"
-                    icon="plus"
-                    :href="route('admin.articles.create')"
-                    wire:navigate
-                    aria-label="Tambah Artikel"
-                >
-                    <span class="hidden sm:inline">Tambah Artikel</span>
-                </flux:button>
+                <div class="shrink-0 sm:order-last">
+                    <div class="sm:hidden">
+                        <flux:button variant="primary" icon="plus" :href="route('admin.articles.create')" wire:navigate title="Tambah Artikel" aria-label="Tambah Artikel" />
+                    </div>
+
+                    <div class="hidden sm:block">
+                        <flux:button variant="primary" icon="plus" :href="route('admin.articles.create')" wire:navigate>
+                            Tambah Artikel
+                        </flux:button>
+                    </div>
+                </div>
             </div>
 
             <div class="flex flex-col gap-3 border-b border-zinc-200 p-3 sm:contents dark:border-zinc-700">

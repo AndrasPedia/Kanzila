@@ -60,6 +60,18 @@ final class StoreSettings
         return $path ? Storage::disk('public')->url($path) : null;
     }
 
+        public static function heroImagePath(): ?string
+    {
+        return self::get('hero_image');
+    }
+
+    public static function heroImageUrl(): ?string
+    {
+        $path = self::heroImagePath();
+
+        return $path ? Storage::disk('public')->url($path) : null;
+    }
+
     /**
      * Bar promo menyala bawaan; baru mati bila admin mematikannya.
      */

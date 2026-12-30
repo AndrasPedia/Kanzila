@@ -102,7 +102,7 @@ new #[Layout('layouts.user')] #[Title('Dashboard')] class extends Component {
     </div>
 
     {{-- Kartu angka --}}
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <x-admin.stat-card label="Total Pesanan" :value="$this->stats['total']" icon="shopping-bag" />
         <x-admin.stat-card label="Pesanan Berlangsung" :value="$this->stats['active']" icon="clock" tone="warning" />
         <x-admin.stat-card label="Total Belanja" :value="\App\Support\Rupiah::format($this->stats['spent'])" icon="banknotes" />
