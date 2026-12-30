@@ -60,7 +60,7 @@ final class StoreSettings
         return $path ? Storage::disk('public')->url($path) : null;
     }
 
-        public static function heroImagePath(): ?string
+    public static function heroImagePath(): ?string
     {
         return self::get('hero_image');
     }
