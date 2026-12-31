@@ -5,7 +5,7 @@
     wire:navigate
     class="group flex flex-col"
 >
-    <div class="relative aspect-[4/5] overflow-hidden rounded-2xl bg-blue-50 dark:bg-zinc-800">
+    <div class="relative aspect-square overflow-hidden rounded-2xl bg-blue-50 dark:bg-zinc-800">
         @if ($product->image_path)
             <img
                 src="{{ $product->imageUrl() }}"

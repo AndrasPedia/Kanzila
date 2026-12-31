@@ -438,12 +438,7 @@ new #[Layout('layouts.seller')] #[Title('Produk')] class extends Component {
                         </div>
 
                         <flux:field>
-                            <input
-                                type="file"
-                                wire:model="image"
-                                accept="image/png,image/jpeg,image/webp"
-                                class="block w-full text-sm text-zinc-600 file:me-3 file:rounded-lg file:border-0 file:bg-zinc-100 file:px-3 file:py-2 file:text-sm file:font-medium file:text-zinc-700 hover:file:bg-zinc-200 dark:text-zinc-300 dark:file:bg-zinc-700 dark:file:text-zinc-100"
-                            >
+                            <x-image-cropper model="image" />
                             <flux:text class="text-xs">JPG, PNG, atau WebP. Maksimal 2 MB.</flux:text>
                             <div wire:loading wire:target="image" class="text-sm text-zinc-500">Mengunggah...</div>
                             <flux:error name="image" />
@@ -491,13 +486,7 @@ new #[Layout('layouts.seller')] #[Title('Produk')] class extends Component {
 
                         @if ($this->remaining() > 0)
                             <flux:field>
-                                <input
-                                    type="file"
-                                    wire:model="newPhotos"
-                                    multiple
-                                    accept="image/png,image/jpeg,image/webp"
-                                    class="block w-full text-sm text-zinc-600 file:me-3 file:rounded-lg file:border-0 file:bg-zinc-100 file:px-3 file:py-2 file:text-sm file:font-medium file:text-zinc-700 hover:file:bg-zinc-200 dark:text-zinc-300 dark:file:bg-zinc-700 dark:file:text-zinc-100"
-                                >
+                                <x-image-cropper model="newPhotos" :multiple="true" />
                                 <flux:text class="text-xs">Bisa pilih beberapa sekaligus. Sisa tempat: {{ $this->remaining() }}. Maksimal 2 MB per foto.</flux:text>
                                 <div wire:loading wire:target="newPhotos" class="text-sm text-zinc-500">Mengunggah...</div>
                             </flux:field>
