@@ -25,7 +25,12 @@ class PlaceOrder
      * Barang dari toko yang berbeda dipecah menjadi satu pesanan per toko; semuanya
      * diikat satu checkout_ref. Yang dikembalikan adalah pesanan pertama dari checkout ini.
      *
+     * Tanpa $buyNow dan $cartItemIds, seluruh isi keranjang dipesan. Dengan $cartItemIds, hanya item keranjang
+     * yang dipilih yang dipesan dan dihapus. Dengan $buyNow, hanya satu produk itu yang dipesan dan keranjang tidak disentuh.
+     *
      * @param  array{recipient_name: string, phone: string, shipping_address: string, city: string, province: string, postal_code: string, notes: ?string}  $shipping
+     * @param  array{product_id: int, quantity: int}|null  $buyNow
+     * @param  list<int>|null  $cartItemIds
      *
      * @throws VoucherException jika kode voucher tidak bisa dipakai
      * @throws ReferralException jika kode referral tidak bisa dipakai
@@ -38,13 +43,13 @@ class PlaceOrder
 
             if ($buyNow !== null) {
                 // Beli langsung: hanya satu produk ini, keranjang tidak dipakai maupun dikosongkan.
-                $buyNowProduct = Product::withTrashed()->find($buyNow['product_id'] ?? 0);
+                $buyNowProduct = Product::withTrashed()->find($buyNow['product_id']);
 
                 if ($buyNowProduct === null) {
                     throw new InvalidArgumentException('Produk ini sudah tidak tersedia.');
                 }
 
-                $line = new CartItem(['product_id' => $buyNowProduct->id, 'quantity' => (int) ($buyNow['quantity'] ?? 0)]);
+                $line = new CartItem(['product_id' => $buyNowProduct->id, 'quantity' => $buyNow['quantity']]);
                 $line->setRelation('product', $buyNowProduct);
 
                 if ($line->quantity < 1) {
@@ -186,6 +191,7 @@ class PlaceOrder
                 $orders[] = $order;
             }
 
+            // Hanya item yang dipesan yang dihapus; pada beli langsung $cart bernilai null.
             $cart?->items()->whereKey($cartItems->pluck('id')->all())->delete();
 
             return $orders[0];

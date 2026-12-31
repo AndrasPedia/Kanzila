@@ -18,8 +18,8 @@ beforeEach(function () {
 });
 
 test('buy now orders only that product and leaves the cart untouched', function () {
-    $inCart = Product::factory()->create(['stock' => 10, 'price' => 50000]);
-    $target = Product::factory()->create(['stock' => 10, 'price' => 100000]);
+    $inCart = Product::factory()->createOne(['stock' => 10, 'price' => 50000]);
+    $target = Product::factory()->createOne(['stock' => 10, 'price' => 100000]);
 
     app(CartService::class)->add($this->buyer, $inCart, 2);
 
@@ -40,7 +40,7 @@ test('buy now orders only that product and leaves the cart untouched', function 
 });
 
 test('buy now works with an empty cart', function () {
-    $target = Product::factory()->create(['stock' => 5, 'price' => 20000]);
+    $target = Product::factory()->createOne(['stock' => 5, 'price' => 20000]);
 
     $order = app(PlaceOrder::class)->handle(
         $this->buyer,
@@ -55,7 +55,7 @@ test('buy now works with an empty cart', function () {
 });
 
 test('buy now is rejected when stock is not enough and nothing changes', function () {
-    $target = Product::factory()->create(['stock' => 2, 'price' => 20000]);
+    $target = Product::factory()->createOne(['stock' => 2, 'price' => 20000]);
 
     expect(fn () => app(PlaceOrder::class)->handle(
         $this->buyer,
@@ -70,7 +70,7 @@ test('buy now is rejected when stock is not enough and nothing changes', functio
 });
 
 test('buy now button stores the product in session and goes to checkout without touching the cart', function () {
-    $product = Product::factory()->create(['stock' => 10]);
+    $product = Product::factory()->createOne(['stock' => 10]);
 
     Livewire::actingAs($this->buyer)
         ->test('pages::shop.product', ['product' => $product])
@@ -83,7 +83,7 @@ test('buy now button stores the product in session and goes to checkout without 
 });
 
 test('guests are sent to login when pressing buy now', function () {
-    $product = Product::factory()->create(['stock' => 10]);
+    $product = Product::factory()->createOne(['stock' => 10]);
 
     Livewire::test('pages::shop.product', ['product' => $product])
         ->call('buyNow')
@@ -94,7 +94,7 @@ test('guests are sent to login when pressing buy now', function () {
 
 test('admins cannot use buy now', function () {
     $admin = User::factory()->create(['role' => 'admin']);
-    $product = Product::factory()->create(['stock' => 10]);
+    $product = Product::factory()->createOne(['stock' => 10]);
 
     Livewire::actingAs($admin)
         ->test('pages::shop.product', ['product' => $product])
@@ -104,8 +104,8 @@ test('admins cannot use buy now', function () {
 });
 
 test('checkout in buy now mode shows only the chosen product', function () {
-    $inCart = Product::factory()->create(['stock' => 10, 'price' => 50000, 'name' => 'Barang Keranjang']);
-    $target = Product::factory()->create(['stock' => 10, 'price' => 100000, 'name' => 'Barang Langsung']);
+    $inCart = Product::factory()->createOne(['stock' => 10, 'price' => 50000, 'name' => 'Barang Keranjang']);
+    $target = Product::factory()->createOne(['stock' => 10, 'price' => 100000, 'name' => 'Barang Langsung']);
 
     app(CartService::class)->add($this->buyer, $inCart, 1);
 
@@ -120,8 +120,8 @@ test('checkout in buy now mode shows only the chosen product', function () {
 });
 
 test('normal checkout still uses the cart even if a buy now session is left over', function () {
-    $inCart = Product::factory()->create(['stock' => 10, 'price' => 50000, 'name' => 'Barang Keranjang']);
-    $left = Product::factory()->create(['stock' => 10, 'price' => 100000, 'name' => 'Barang Sisa']);
+    $inCart = Product::factory()->createOne(['stock' => 10, 'price' => 50000, 'name' => 'Barang Keranjang']);
+    $left = Product::factory()->createOne(['stock' => 10, 'price' => 100000, 'name' => 'Barang Sisa']);
 
     app(CartService::class)->add($this->buyer, $inCart, 1);
 

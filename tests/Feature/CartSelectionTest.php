@@ -14,8 +14,8 @@ uses(TestCase::class, RefreshDatabase::class, CreatesOrders::class);
 
 beforeEach(function () {
     $this->buyer = User::factory()->create();
-    $this->first = Product::factory()->create(['stock' => 10, 'price' => 100000, 'name' => 'Produk Pilihan Satu']);
-    $this->second = Product::factory()->create(['stock' => 10, 'price' => 50000, 'name' => 'Produk Pilihan Dua']);
+    $this->first = Product::factory()->createOne(['stock' => 10, 'price' => 100000, 'name' => 'Produk Pilihan Satu']);
+    $this->second = Product::factory()->createOne(['stock' => 10, 'price' => 50000, 'name' => 'Produk Pilihan Dua']);
 
     app(CartService::class)->add($this->buyer, $this->first, 1);
     app(CartService::class)->add($this->buyer, $this->second, 2);
