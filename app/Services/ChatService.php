@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ChatMessage;
 use App\Models\Conversation;
+use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -30,12 +31,14 @@ class ChatService
     /**
      * Kirim pesan. Pesan dianggap dari pelanggan bila pengirimnya pemilik percakapan,
      * selain itu dianggap balasan pihak toko (admin atau penjual).
+     * $product (opsional) ditempel sebagai kartu produk pada pesan ini.
      */
-    public function send(Conversation $conversation, User $sender, string $body): ChatMessage
+    public function send(Conversation $conversation, User $sender, string $body, ?Product $product = null): ChatMessage
     {
-        return DB::transaction(function () use ($conversation, $sender, $body): ChatMessage {
+        return DB::transaction(function () use ($conversation, $sender, $body, $product): ChatMessage {
             $message = $conversation->messages()->create([
                 'sender_id' => $sender->id,
+                'product_id' => $product?->id,
                 'is_from_customer' => $sender->id === $conversation->user_id,
                 'body' => trim($body),
             ]);

@@ -13,13 +13,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $id
  * @property int $conversation_id
  * @property int|null $sender_id
+ * @property int|null $product_id
  * @property bool $is_from_customer
  * @property string $body
  * @property CarbonInterface|null $read_at
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  */
-#[Fillable(['sender_id', 'is_from_customer', 'body'])]
+#[Fillable(['sender_id', 'product_id', 'is_from_customer', 'body'])]
 class ChatMessage extends Model
 {
     /** @use HasFactory<ChatMessageFactory> */
@@ -47,5 +48,15 @@ class ChatMessage extends Model
     public function sender(): BelongsTo
     {
         return $this->belongsTo(User::class, 'sender_id');
+    }
+
+    /**
+     * Produk yang ditempel pada pesan ini (dari tombol "Tanya Penjual"); tetap terbaca walau produknya sudah dihapus.
+     *
+     * @return BelongsTo<Product, $this>
+     */
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class)->withTrashed();
     }
 }

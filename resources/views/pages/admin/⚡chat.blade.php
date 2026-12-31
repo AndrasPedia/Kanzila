@@ -81,6 +81,7 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
         }
 
         return $conversation->messages()
+            ->with('product')
             ->latest('id')
             ->limit(100)
             ->get()
@@ -246,6 +247,9 @@ new #[Layout('layouts.admin')] #[Title('Pesan')] class extends Component {
                             @class(['flex', 'justify-end' => ! $message->is_from_customer])
                         >
                             <div class="min-w-0 max-w-[85%] sm:max-w-[80%]">
+                                @if ($message->product)
+                                    <x-chat.product-card :product="$message->product" class="mb-1" />
+                                @endif
                                 <div @class([
                                     'whitespace-pre-line rounded-2xl px-4 py-2 text-sm [overflow-wrap:anywhere]',
                                     'rounded-bl-sm bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100' => $message->is_from_customer,

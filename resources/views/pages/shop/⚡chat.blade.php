@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -22,6 +23,14 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
     public string $store = '';
 
     public string $body = '';
+    
+    /** Slug produk dari tombol "Tanya Penjual" (?produk=...). Dikosongkan setelah pesan terkirim supaya tidak menempel lagi saat halaman dimuat ulang. */
+    #[Url(as: 'produk')]
+    public string $productSlug = '';
+
+    /** Produk yang ditempel pada pesan berikutnya (dari tombol "Tanya Penjual"). */
+    #[Locked]
+    public ?int $productId = null;
 
     /** Hanya memengaruhi tampilan HP: true = percakapan terbuka, false = daftar percakapan. */
     public bool $opened = false;
@@ -35,14 +44,15 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
     }
 
     /**
-     * Bila pelanggan datang dari tombol "Tanya Penjual", buka chat dengan penjual produk itu
-     * dan isi kotak pesan dengan nama produknya. Tidak dikirim otomatis; pelanggan bebas mengubahnya.
+     * Bila pelanggan datang dari tombol "Tanya Penjual", buka chat dengan penjual produk itu,
+     * isi kotak pesan dengan nama produknya, dan tempelkan kartu produk. Tidak dikirim otomatis;
+     * pelanggan bebas mengubah teksnya atau menghapus kartunya.
      */
     protected function prefillFromProduct(): void
     {
-        $slug = request()->query('produk');
+        $slug = $this->productSlug;
 
-        if (! is_string($slug) || $slug === '') {
+        if ($slug === '') {
             return;
         }
 
@@ -54,6 +64,7 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
 
         $this->body = 'Halo, saya ingin bertanya tentang produk "'.$product->name.'". ';
         $this->opened = true;
+        $this->productId = $product->id;
 
         $seller = $product->seller;
 
@@ -68,6 +79,19 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
         $user = Auth::user();
 
         return $user;
+    }
+
+    /**
+     * Produk yang sedang ditempel pada kotak pesan; null bila tidak ada atau sudah tidak aktif.
+     */
+    #[Computed]
+    public function attachedProduct(): ?Product
+    {
+        if ($this->productId === null) {
+            return null;
+        }
+
+        return Product::query()->active()->find($this->productId);
     }
 
     /**
@@ -137,6 +161,7 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
     public function messages(): Collection
     {
         return $this->conversation->messages()
+            ->with('product')
             ->latest('id')
             ->limit(100)
             ->get()
@@ -151,9 +176,11 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
     {
         $this->store = $slug;
         $this->opened = true;
+        $this->productId = null;
+        $this->productSlug = '';
         $this->reset('body');
 
-        unset($this->profile, $this->conversation, $this->messages, $this->threads, $this->shopUnread);
+        unset($this->profile, $this->conversation, $this->messages, $this->threads, $this->shopUnread, $this->attachedProduct);
 
         $this->markRead();
     }
@@ -164,6 +191,17 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
     public function close(): void
     {
         $this->opened = false;
+    }
+
+    /**
+     * Lepas kartu produk dari pesan yang sedang ditulis.
+     */
+    public function removeProduct(): void
+    {
+        $this->productId = null;
+        $this->productSlug = '';
+
+        unset($this->attachedProduct);
     }
 
     /**
@@ -200,9 +238,14 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
 
         RateLimiter::hit($key, 60);
 
-        app(ChatService::class)->send($this->conversation, $user, $this->body);
+        app(ChatService::class)->send($this->conversation, $user, $this->body, $this->attachedProduct);
 
         $this->reset('body');
+        $this->productId = null;
+        $this->productSlug = '';
+
+        unset($this->attachedProduct);
+
         $this->dispatch('chat-scroll');
     }
 }; ?>
@@ -333,6 +376,10 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
                         @class(['flex', 'justify-end' => $message->is_from_customer])
                     >
                         <div class="min-w-0 max-w-[85%] sm:max-w-[80%]">
+                            @if ($message->product)
+                                <x-chat.product-card :product="$message->product" class="mb-1" />
+                            @endif
+
                             <div @class([
                                 'whitespace-pre-line rounded-2xl px-4 py-2 text-sm [overflow-wrap:anywhere]',
                                 'rounded-br-sm bg-blue-700 text-white' => $message->is_from_customer,
@@ -360,6 +407,22 @@ new #[Layout('layouts.user')] #[Title('Chat Penjual')] class extends Component {
 
             {{-- Kotak tulis pesan --}}
             <form wire:submit="send" class="shrink-0 border-t border-blue-100 p-3 sm:p-4 dark:border-zinc-700" novalidate>
+                {{-- Produk yang akan ikut terkirim bersama pesan --}}
+                @if ($this->attachedProduct)
+                    <div class="mb-3 flex items-center gap-2">
+                        <x-chat.product-card :product="$this->attachedProduct" />
+
+                        <button
+                            type="button"
+                            wire:click="removeProduct"
+                            aria-label="Hapus produk dari pesan"
+                            class="flex size-8 shrink-0 items-center justify-center rounded-full border border-blue-100 text-blue-900/70 transition hover:bg-blue-50 hover:text-red-600 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                        >
+                            <flux:icon name="x-mark" class="size-4" />
+                        </button>
+                    </div>
+                @endif
+
                 <div class="flex items-end gap-2 sm:gap-3">
                     <div class="min-w-0 flex-1">
                         <flux:textarea
