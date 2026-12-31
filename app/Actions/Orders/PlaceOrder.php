@@ -5,8 +5,8 @@ namespace App\Actions\Orders;
 use App\Enums\OrderStatus;
 use App\Exceptions\ReferralException;
 use App\Exceptions\VoucherException;
-use App\Models\Order;
 use App\Models\CartItem;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Voucher;
@@ -31,7 +31,7 @@ class PlaceOrder
      * @throws ReferralException jika kode referral tidak bisa dipakai
      * @throws InvalidArgumentException jika keranjang kosong, produk tidak tersedia, atau stok kurang
      */
-     public function handle(User $user, array $shipping, ?string $voucherCode = null, ?string $referralCode = null, ?array $buyNow = null, ?array $cartItemIds = null): Order
+    public function handle(User $user, array $shipping, ?string $voucherCode = null, ?string $referralCode = null, ?array $buyNow = null, ?array $cartItemIds = null): Order
     {
         return DB::transaction(function () use ($user, $shipping, $voucherCode, $referralCode, $buyNow, $cartItemIds): Order {
             $cart = null;
@@ -54,7 +54,7 @@ class PlaceOrder
                 $cartItems = collect([$line]);
             } else {
                 $cart = $user->cart()->first();
-                    $cartItems = $cart?->items()
+                $cartItems = $cart?->items()
                     ->when($cartItemIds !== null, fn ($query) => $query->whereKey($cartItemIds))
                     ->with('product')
                     ->orderBy('product_id')
