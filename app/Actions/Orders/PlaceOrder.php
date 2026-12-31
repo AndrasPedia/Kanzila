@@ -6,6 +6,7 @@ use App\Enums\OrderStatus;
 use App\Exceptions\ReferralException;
 use App\Exceptions\VoucherException;
 use App\Models\Order;
+use App\Models\CartItem;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Voucher;
@@ -30,14 +31,38 @@ class PlaceOrder
      * @throws ReferralException jika kode referral tidak bisa dipakai
      * @throws InvalidArgumentException jika keranjang kosong, produk tidak tersedia, atau stok kurang
      */
-    public function handle(User $user, array $shipping, ?string $voucherCode = null, ?string $referralCode = null): Order
+     public function handle(User $user, array $shipping, ?string $voucherCode = null, ?string $referralCode = null, ?array $buyNow = null, ?array $cartItemIds = null): Order
     {
-        return DB::transaction(function () use ($user, $shipping, $voucherCode, $referralCode): Order {
-            $cart = $user->cart()->first();
-            $cartItems = $cart?->items()->with('product')->orderBy('product_id')->get();
+        return DB::transaction(function () use ($user, $shipping, $voucherCode, $referralCode, $buyNow, $cartItemIds): Order {
+            $cart = null;
 
-            if ($cart === null || $cartItems === null || $cartItems->isEmpty()) {
-                throw new InvalidArgumentException('Keranjang Anda kosong.');
+            if ($buyNow !== null) {
+                // Beli langsung: hanya satu produk ini, keranjang tidak dipakai maupun dikosongkan.
+                $buyNowProduct = Product::withTrashed()->find($buyNow['product_id'] ?? 0);
+
+                if ($buyNowProduct === null) {
+                    throw new InvalidArgumentException('Produk ini sudah tidak tersedia.');
+                }
+
+                $line = new CartItem(['product_id' => $buyNowProduct->id, 'quantity' => (int) ($buyNow['quantity'] ?? 0)]);
+                $line->setRelation('product', $buyNowProduct);
+
+                if ($line->quantity < 1) {
+                    throw new InvalidArgumentException('Jumlah minimal 1.');
+                }
+
+                $cartItems = collect([$line]);
+            } else {
+                $cart = $user->cart()->first();
+                    $cartItems = $cart?->items()
+                    ->when($cartItemIds !== null, fn ($query) => $query->whereKey($cartItemIds))
+                    ->with('product')
+                    ->orderBy('product_id')
+                    ->get();
+
+                if ($cart === null || $cartItems === null || $cartItems->isEmpty()) {
+                    throw new InvalidArgumentException('Keranjang Anda kosong.');
+                }
             }
 
             // Kunci baris produk (urut berdasarkan id) agar checkout bersamaan tidak membuat stok minus.
@@ -161,7 +186,7 @@ class PlaceOrder
                 $orders[] = $order;
             }
 
-            $cart->items()->delete();
+            $cart?->items()->whereKey($cartItems->pluck('id')->all())->delete();
 
             return $orders[0];
         });

@@ -6,6 +6,8 @@ use App\Exceptions\ReferralException;
 use App\Exceptions\VoucherException;
 use App\Models\Address;
 use App\Models\AffiliateProfile;
+use App\Models\CartItem;
+use App\Models\Product;
 use App\Models\Voucher;
 use App\Services\CartService;
 use App\Services\ReferralService;
@@ -50,18 +52,38 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
     #[Locked]
     public string $referralCode = '';
 
+    /** True bila checkout hanya untuk satu produk dari tombol "Beli Sekarang". */
+    #[Locked]
+    public bool $buyNow = false;
+    
+    /** Id item keranjang yang dipilih untuk checkout; null = semua isi keranjang. */
+    #[Locked]
+    public ?array $itemIds = null;
+
     public function mount(): void
     {
+        $this->buyNow = request()->boolean('langsung') && is_array(session('buy_now'));
+        
+        $chosen = session('checkout_items');
+
+        $this->itemIds = (! $this->buyNow && request()->boolean('pilih') && is_array($chosen))
+            ? array_values(array_map('intval', $chosen))
+            : null;
+
+        if (! $this->buyNow) {
+            session()->forget('buy_now');
+        }
+
         if ($this->items->isEmpty()) {
-            Flux::toast(variant: 'warning', text: 'Keranjang Anda masih kosong.');
-            $this->redirectRoute('cart', navigate: true);
+            Flux::toast(variant: 'warning', text: $this->buyNow ? 'Produk ini sudah tidak tersedia.' : 'Keranjang Anda masih kosong.');
+            $this->redirectRoute($this->buyNow ? 'products' : 'cart', navigate: true);
 
             return;
         }
 
         if ($this->items->contains(fn ($item) => $item->problem() !== null)) {
-            Flux::toast(variant: 'warning', text: 'Ada produk di keranjang yang perlu disesuaikan sebelum checkout.');
-            $this->redirectRoute('cart', navigate: true);
+            Flux::toast(variant: 'warning', text: $this->buyNow ? 'Produk ini tidak bisa dibeli dengan jumlah tersebut. Periksa stok.' : 'Ada produk di keranjang yang perlu disesuaikan sebelum checkout.');
+            $this->redirectRoute($this->buyNow ? 'products' : 'cart', navigate: true);
 
             return;
         }
@@ -104,7 +126,27 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
     #[Computed]
     public function items(): Collection
     {
-        return app(CartService::class)->items(Auth::user());
+        if ($this->buyNow) {
+            $data = session('buy_now');
+            $product = is_array($data) ? Product::withTrashed()->with('seller')->find($data['product_id'] ?? 0) : null;
+
+            if ($product === null) {
+                return new Collection();
+            }
+
+            $line = new CartItem(['product_id' => $product->id, 'quantity' => (int) $data['quantity']]);
+            $line->setRelation('product', $product);
+
+            return new Collection([$line]);
+        }
+
+                $items = app(CartService::class)->items(Auth::user());
+
+        if ($this->itemIds === null) {
+            return $items;
+        }
+
+        return $items->filter(fn ($item) => in_array($item->id, $this->itemIds, true))->values();
     }
 
     /** Jumlah barang sebelum potongan voucher. */
@@ -322,7 +364,7 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
                 'province' => trim($validated['province']),
                 'postal_code' => $validated['postal_code'],
                 'notes' => trim($validated['notes'] ?? '') ?: null,
-            ], $this->activeVoucher?->code, $this->activeAffiliate?->code);
+            ], $this->activeVoucher?->code, $this->activeAffiliate?->code, $this->buyNow ? session('buy_now') : null);
         } catch (VoucherException $e) {
             // Voucher gagal di detik terakhir (misalnya kuota baru habis): tetap di checkout.
             $this->voucherCode = '';
@@ -341,7 +383,7 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
             return;
         } catch (\InvalidArgumentException $e) {
             Flux::toast(variant: 'danger', text: $e->getMessage());
-            $this->redirectRoute('cart', navigate: true);
+            $this->redirectRoute($this->buyNow ? 'products' : 'cart', navigate: true);
 
             return;
         }
@@ -358,6 +400,8 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
                 'is_default' => ! $user->addresses()->exists(),
             ]);
         }
+
+        session()->forget('buy_now');
 
         $this->redirectRoute('checkout.success', $order, navigate: true);
     }
@@ -452,7 +496,7 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
 
                 <ul class="mt-5 space-y-4">
                     @foreach ($this->items as $item)
-                        <li class="flex items-center gap-3" wire:key="line-{{ $item->id }}">
+                        <li class="flex items-center gap-3" wire:key="line-{{ $item->product_id }}">
                             <div class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white dark:bg-zinc-700">
                                 @if ($item->product->image_path)
                                     <img src="{{ $item->product->imageUrl() }}" alt="{{ $item->product->name }}" class="size-full object-cover">
@@ -578,7 +622,11 @@ new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
                     <span class="text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->total) }}</span>
                 </div>
 
-                <a href="{{ route('cart') }}" wire:navigate class="mt-5 inline-block text-sm font-medium text-blue-700 hover:underline">&larr; Kembali ke keranjang</a>
+                @if ($this->buyNow)
+                    <a href="{{ route('shop.product', $this->items->first()->product->slug) }}" wire:navigate class="mt-5 inline-block text-sm font-medium text-blue-700 hover:underline">&larr; Kembali ke produk</a>
+                @else
+                    <a href="{{ route('cart') }}" wire:navigate class="mt-5 inline-block text-sm font-medium text-blue-700 hover:underline">&larr; Kembali ke keranjang</a>
+                @endif
             </aside>
         </div>
     </form>

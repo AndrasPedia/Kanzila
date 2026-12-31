@@ -12,6 +12,15 @@ use Livewire\Attributes\Title;
 use Livewire\Component;
 
 new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
+    /** Id item keranjang yang dicentang (dari checkbox, bisa berupa string). */
+    public array $selected = [];
+
+    public function mount(): void
+    {
+        // Awalnya semua produk yang bisa dibeli sudah tercentang.
+        $this->selected = $this->selectableIds;
+    }
+
     #[Computed]
     public function items(): Collection
     {
@@ -24,12 +33,53 @@ new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
         return (int) $this->items->sum('quantity');
     }
 
+    /**
+     * Id item yang boleh dipilih (produk bermasalah tidak bisa dicentang).
+     *
+     * @return list<int>
+     */
+    #[Computed]
+    public function selectableIds(): array
+    {
+        return $this->items
+            ->filter(fn ($item) => $item->problem() === null)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+    }
+
+    /** Item yang dicentang dan boleh dibeli; divalidasi ulang di server. */
+    #[Computed]
+    public function selectedItems(): Collection
+    {
+        $ids = array_map('intval', $this->selected);
+
+        return $this->items
+            ->filter(fn ($item) => in_array($item->id, $ids, true) && $item->problem() === null)
+            ->values();
+    }
+
+    #[Computed]
+    public function selectedCount(): int
+    {
+        return (int) $this->selectedItems->sum('quantity');
+    }
+
+    #[Computed]
+    public function allSelected(): bool
+    {
+        return $this->selectableIds !== []
+            && $this->selectedItems->count() === count($this->selectableIds);
+    }
+
     #[Computed]
     public function total(): int
     {
-        return (int) $this->items->sum(fn ($item) => $item->subtotal());
+        return (int) $this->selectedItems->sum(fn ($item) => $item->subtotal());
     }
 
+    /** True bila ada produk di keranjang yang bermasalah (stok berubah / tidak tersedia). */
     #[Computed]
     public function hasProblem(): bool
     {
@@ -43,6 +93,18 @@ new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
     public function categories(): Collection
     {
         return Category::query()->orderBy('name')->limit(8)->get();
+    }
+
+    public function toggleAll(): void
+    {
+        $this->selected = $this->allSelected ? [] : $this->selectableIds;
+
+        $this->refreshTotals();
+    }
+
+    public function updatedSelected(): void
+    {
+        $this->refreshTotals();
     }
 
     public function increment(int $itemId): void
@@ -60,6 +122,22 @@ new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
         $this->apply(fn (CartService $cart) => $cart->remove(Auth::user(), $itemId));
 
         Flux::toast(variant: 'success', text: 'Produk dihapus dari keranjang.');
+    }
+
+    /** Simpan pilihan di server, lalu buka checkout hanya untuk produk yang dicentang. */
+    public function checkout(): void
+    {
+        $ids = $this->selectedItems->pluck('id')->all();
+
+        if ($ids === []) {
+            Flux::toast(variant: 'warning', text: 'Pilih minimal satu produk untuk di-checkout.');
+
+            return;
+        }
+
+        session(['checkout_items' => $ids]);
+
+        $this->redirectRoute('checkout', ['pilih' => 1], navigate: true);
     }
 
     private function change(int $itemId, int $delta): void
@@ -86,9 +164,26 @@ new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
             Flux::toast(variant: 'danger', text: 'Item tidak ditemukan di keranjang.');
         }
 
-        unset($this->items, $this->itemCount, $this->total, $this->hasProblem);
+        $this->refreshTotals();
+
+        // Buang pilihan untuk item yang sudah dihapus atau jadi bermasalah.
+        $this->selected = array_values(array_intersect(array_map('intval', $this->selected), $this->selectableIds));
 
         $this->dispatch('cart-updated');
+    }
+
+    private function refreshTotals(): void
+    {
+        unset(
+            $this->items,
+            $this->itemCount,
+            $this->selectableIds,
+            $this->selectedItems,
+            $this->selectedCount,
+            $this->allSelected,
+            $this->total,
+            $this->hasProblem,
+        );
     }
 }; ?>
 
@@ -154,9 +249,25 @@ new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
             <p class="mt-3 text-slate-600 dark:text-zinc-400">{{ $this->itemCount }} produk di keranjangmu.</p>
         </div>
 
-        <div class="grid gap-10 lg:grid-cols-3">
+        <div class="grid grid-cols-1 gap-10 lg:grid-cols-3">
             {{-- Daftar produk --}}
-            <div class="lg:col-span-2">
+            <div class="min-w-0 lg:col-span-2">
+                {{-- Pilih semua --}}
+                <div class="flex items-center justify-between gap-3 border-t border-blue-100 py-4 dark:border-zinc-700">
+                    <label class="flex cursor-pointer items-center gap-3 text-sm font-medium text-blue-950 dark:text-white">
+                        <input
+                            type="checkbox"
+                            wire:click="toggleAll"
+                            @checked($this->allSelected)
+                            @disabled($this->selectableIds === [])
+                            class="size-5 rounded border-slate-300 text-blue-800 focus:ring-blue-800 dark:border-zinc-600 dark:bg-zinc-800"
+                        >
+                        Pilih semua
+                    </label>
+
+                    <span class="text-sm text-slate-500">{{ $this->selectedItems->count() }} dari {{ $this->items->count() }} dipilih</span>
+                </div>
+
                 <div class="border-t border-blue-100 dark:border-zinc-700">
                     @foreach ($this->items as $item)
                         @php($problem = $item->problem())
@@ -164,8 +275,19 @@ new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
 
                         <div
                             wire:key="item-{{ $item->id }}"
-                            class="flex gap-5 border-b border-blue-100 py-6 dark:border-zinc-700"
+                            class="flex gap-3 border-b border-blue-100 py-6 sm:gap-5 dark:border-zinc-700"
                         >
+                            <div class="flex items-center">
+                                <input
+                                    type="checkbox"
+                                    wire:model.live="selected"
+                                    value="{{ $item->id }}"
+                                    @disabled($problem !== null)
+                                    aria-label="Pilih {{ $item->product->name }}"
+                                    class="size-5 rounded border-slate-300 text-blue-800 focus:ring-blue-800 disabled:opacity-40 dark:border-zinc-600 dark:bg-zinc-800"
+                                >
+                            </div>
+
                             <div class="flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-blue-50 sm:size-32 dark:bg-zinc-800">
                                 @if ($item->product->image_path)
                                     <img src="{{ $item->product->imageUrl() }}" alt="{{ $item->product->name }}" class="size-full object-cover">
@@ -252,8 +374,8 @@ new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
 
                     <dl class="mt-6 space-y-3 text-sm">
                         <div class="flex justify-between">
-                            <dt class="text-slate-600 dark:text-zinc-400">Jumlah produk</dt>
-                            <dd class="font-medium text-blue-950 dark:text-white">{{ $this->itemCount }}</dd>
+                            <dt class="text-slate-600 dark:text-zinc-400">Jumlah produk dipilih</dt>
+                            <dd class="font-medium text-blue-950 dark:text-white">{{ $this->selectedCount }}</dd>
                         </div>
 
                         <div class="flex justify-between">
@@ -269,24 +391,23 @@ new #[Layout('layouts.shop')] #[Title('Keranjang')] class extends Component {
 
                     @if ($this->hasProblem)
                         <p class="mt-5 text-sm text-amber-600 dark:text-amber-400">
-                            Ada produk yang stoknya berubah atau sudah tidak tersedia. Sesuaikan jumlahnya atau hapus dari keranjang.
+                            Ada produk yang stoknya berubah atau sudah tidak tersedia, jadi tidak bisa dipilih. Sesuaikan jumlahnya atau hapus dari keranjang.
                         </p>
+                    @endif
 
-                        <button
-                            type="button"
-                            disabled
-                            class="mt-5 w-full rounded-full bg-blue-800 px-6 py-4 text-sm font-semibold text-white opacity-50"
-                        >
-                            Checkout
-                        </button>
-                    @else
-                        <a
-                            href="{{ route('checkout') }}"
-                            wire:navigate
-                            class="mt-5 block w-full rounded-full bg-blue-800 px-6 py-4 text-center text-sm font-semibold text-white transition hover:bg-blue-900"
-                        >
-                            Checkout
-                        </a>
+                    <button
+                        type="button"
+                        wire:click="checkout"
+                        wire:loading.attr="disabled"
+                        wire:target="checkout"
+                        @disabled($this->selectedItems->isEmpty())
+                        class="mt-5 block w-full rounded-full bg-blue-800 px-6 py-4 text-center text-sm font-semibold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        Checkout ({{ $this->selectedItems->count() }})
+                    </button>
+
+                    @if ($this->selectedItems->isEmpty())
+                        <p class="mt-3 text-center text-xs text-slate-500">Centang minimal satu produk untuk checkout.</p>
                     @endif
 
                     <ul class="mt-6 space-y-2 text-sm text-slate-600 dark:text-zinc-400">

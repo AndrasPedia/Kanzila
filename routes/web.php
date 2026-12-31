@@ -13,6 +13,8 @@ Route::livewire('blog/{slug}', 'pages::shop.article')
     ->where('slug', '[a-z0-9\-]+')
     ->name('blog.show');
 Route::livewire('products/{product:slug}', 'pages::shop.product')->name('shop.product');
+Route::livewire('cari', 'pages::shop.search')->name('search');
+Route::livewire('toko', 'pages::shop.stores')->name('stores');
 Route::livewire('toko/{slug}', 'pages::shop.store')
     ->where('slug', '[a-z0-9\-]+')
     ->name('store.show');

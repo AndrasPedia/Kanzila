@@ -23,7 +23,7 @@
                 </a>
 
                 {{-- Menu desktop --}}
-                <nav class="mx-auto hidden items-center gap-9 text-sm font-medium md:flex">
+                <nav class="mx-auto hidden items-center gap-6 text-sm font-medium md:flex lg:gap-9">
                     <a href="{{ route('home') }}" wire:navigate @class([
                         'border-b-2 py-1 transition hover:text-blue-800 dark:hover:text-blue-400',
                         'border-blue-800 text-blue-800 dark:border-blue-400 dark:text-blue-400' => request()->routeIs('home'),
@@ -35,6 +35,12 @@
                         'border-blue-800 text-blue-800 dark:border-blue-400 dark:text-blue-400' => request()->routeIs('products', 'shop.product'),
                         'border-transparent' => ! request()->routeIs('products', 'shop.product'),
                     ])>Produk</a>
+
+                    <a href="{{ route('stores') }}" wire:navigate @class([
+                        'border-b-2 py-1 transition hover:text-blue-800 dark:hover:text-blue-400',
+                        'border-blue-800 text-blue-800 dark:border-blue-400 dark:text-blue-400' => request()->routeIs('stores', 'store.show'),
+                        'border-transparent' => ! request()->routeIs('stores', 'store.show'),
+                    ])>Toko</a>
 
                     <a href="{{ route('about') }}" wire:navigate @class([
                         'border-b-2 py-1 transition hover:text-blue-800 dark:hover:text-blue-400',
@@ -57,13 +63,13 @@
 
                 <div class="ms-auto flex items-center gap-2 md:ms-0">
                     {{-- Cari produk --}}
-                    <form action="{{ route('products') }}" method="GET" class="hidden lg:block">
+                    <form action="{{ route('search') }}" method="GET" class="hidden lg:block">
                         <input
                             type="search"
                             name="search"
-                            placeholder="Cari produk"
-                            aria-label="Cari produk"
-                            class="h-10 w-36 rounded-full border border-slate-300 bg-white px-5 text-center text-sm text-blue-950 placeholder:text-blue-800 focus:w-52 focus:border-blue-700 focus:text-start focus:outline-none focus:ring-2 focus:ring-blue-700/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:placeholder:text-blue-400"
+                            placeholder="Cari produk & toko"
+                            aria-label="Cari produk atau toko"
+                            class="h-10 w-44 rounded-full border border-slate-300 bg-white px-4 text-center text-sm text-blue-950 placeholder:text-blue-800 focus:w-56 focus:border-blue-700 focus:text-start focus:outline-none focus:ring-2 focus:ring-blue-700/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:placeholder:text-blue-400"
                         >
                     </form>
 
@@ -100,6 +106,7 @@
             $mobileLinks = [
                 ['home', 'Beranda', 'home', ['home']],
                 ['products', 'Produk', 'shopping-bag', ['products', 'shop.product']],
+                ['stores', 'Toko', 'building-storefront', ['stores', 'store.show']],
                 ['about', 'Tentang', 'information-circle', ['about']],
                 ['faq', 'FAQ', 'question-mark-circle', ['faq']],
                 ['blog', 'Blog', 'newspaper', ['blog', 'blog.show']],
@@ -167,12 +174,12 @@
                         </div>
                     @endauth
 
-                    <form action="{{ route('products') }}" method="GET">
+                    <form action="{{ route('search') }}" method="GET">
                         <input
                             type="search"
                             name="search"
-                            placeholder="Cari produk"
-                            aria-label="Cari produk"
+                            placeholder="Cari produk atau toko"
+                            aria-label="Cari produk atau toko"
                             class="h-10 w-full rounded-full border border-slate-300 bg-white px-4 text-sm focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20 dark:border-zinc-600 dark:bg-zinc-800"
                         >
                     </form>
@@ -339,6 +346,7 @@
                 <div>
                     <h3 class="text-sm font-semibold text-blue-950 dark:text-white">Toko</h3>
                     <ul class="mt-3 space-y-2 text-sm text-slate-500">
+                        <li><a href="{{ route('stores') }}" wire:navigate class="hover:text-blue-800 dark:hover:text-blue-400">Daftar toko</a></li>
                         <li><a href="{{ route('about') }}" wire:navigate class="hover:text-blue-800 dark:hover:text-blue-400">Tentang kami</a></li>
                         <li><a href="{{ route('faq') }}" wire:navigate class="hover:text-blue-800 dark:hover:text-blue-400">FAQ</a></li>
                         <li><a href="{{ route('blog') }}" wire:navigate class="hover:text-blue-800 dark:hover:text-blue-400">Blog</a></li>

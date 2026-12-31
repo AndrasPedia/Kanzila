@@ -1,0 +1,2495 @@
+﻿=== resources\views\pages\shop\⚡product.blade.php
+<?php
+
+use App\Models\Product;
+use App\Models\Review;
+use App\Services\CartService;
+use App\Services\FavoriteService;
+use App\Services\ReviewService;
+use Flux\Flux;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.shop')] #[Title('Detail Produk')] class extends Component {
+    #[Locked]
+    public int $productId;
+
+    #[Locked]
+    public int $reviewLimit = 5;
+
+    public int $quantity = 1;
+
+    public int $rating = 0;
+
+    public string $comment = '';
+
+    public function mount(Product $product): void
+    {
+        abort_unless($product->isAvailable(), 404);
+
+        $this->productId = $product->id;
+
+        // Jika pelanggan sudah pernah mengulas, formulir langsung terisi ulasannya.
+        $mine = $this->myReview;
+
+        if ($mine) {
+            $this->rating = $mine->rating;
+            $this->comment = $mine->comment ?? '';
+        }
+    }
+
+    #[Computed]
+    public function product(): Product
+    {
+        return Product::query()
+            ->active()
+            ->with([
+                'category',
+                'images',
+                'seller' => fn ($query) => $query->withAvg('reviews', 'rating')->withCount('reviews'),
+            ])
+            ->findOrFail($this->productId);
+    }
+
+    /**
+     * Alamat semua foto: foto utama dulu, lalu foto tambahan.
+     *
+     * @return list<string>
+     */
+    #[Computed]
+    public function gallery(): array
+    {
+        $urls = [];
+
+        if ($this->product->image_path) {
+            $urls[] = $this->product->imageUrl();
+        }
+
+        foreach ($this->product->images as $image) {
+            $urls[] = $image->url();
+        }
+
+        return $urls;
+    }
+
+    #[Computed]
+    public function related(): Collection
+    {
+        return Product::query()
+            ->active()
+            ->with('category')
+            ->where('category_id', $this->product->category_id)
+            ->whereKeyNot($this->product->id)
+            ->latest('id')
+            ->limit(4)
+            ->get();
+    }
+
+    #[Computed]
+    public function isFavorite(): bool
+    {
+        $user = Auth::user();
+
+        if (! $user || $user->isAdmin()) {
+            return false;
+        }
+
+        return app(FavoriteService::class)->isFavorite($user->id, $this->product->id);
+    }
+
+    /**
+     * @return array{count: int, average: float}
+     */
+    #[Computed]
+    public function ratingSummary(): array
+    {
+        return app(ReviewService::class)->summary($this->productId);
+    }
+
+    #[Computed]
+    public function reviews(): Collection
+    {
+        return Review::query()
+            ->where('product_id', $this->productId)
+            ->with('user:id,name')
+            ->latest('id')
+            ->limit($this->reviewLimit)
+            ->get();
+    }
+
+    #[Computed]
+    public function myReview(): ?Review
+    {
+        $user = Auth::user();
+
+        if (! $user) {
+            return null;
+        }
+
+        return Review::query()
+            ->where('user_id', $user->id)
+            ->where('product_id', $this->productId)
+            ->first();
+    }
+
+    #[Computed]
+    public function canReview(): bool
+    {
+        $user = Auth::user();
+
+        if (! $user || $user->isAdmin()) {
+            return false;
+        }
+
+        return app(ReviewService::class)->canReview($user->id, $this->productId);
+    }
+
+    public function showMoreReviews(): void
+    {
+        $this->reviewLimit += 5;
+
+        unset($this->reviews);
+    }
+
+    public function submitReview(): void
+    {
+        $user = Auth::user();
+
+        if (! $user) {
+            session(['url.intended' => route('shop.product', $this->product->slug).'#ulasan']);
+            $this->redirectRoute('login');
+
+            return;
+        }
+
+        if ($user->isAdmin()) {
+            Flux::toast(variant: 'warning', text: 'Akun Admin tidak dapat menulis ulasan. Gunakan akun User.');
+
+            return;
+        }
+
+        $this->validate(
+            [
+                'rating' => ['required', 'integer', 'between:1,5'],
+                'comment' => ['nullable', 'string', 'max:1000'],
+            ],
+            [
+                'rating.required' => 'Pilih rating 1 sampai 5 bintang.',
+                'rating.between' => 'Pilih rating 1 sampai 5 bintang.',
+            ],
+            ['comment' => 'ulasan'],
+        );
+
+        try {
+            app(ReviewService::class)->submit(
+                $user->id,
+                $this->productId,
+                $this->rating,
+                trim($this->comment) ?: null,
+            );
+        } catch (\InvalidArgumentException $e) {
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        }
+
+        unset($this->reviews, $this->ratingSummary, $this->myReview);
+
+        Flux::toast(variant: 'success', text: 'Terima kasih! Ulasanmu tersimpan.');
+    }
+
+    public function increaseQuantity(): void
+    {
+        if ($this->quantity < $this->product->stock) {
+            $this->quantity++;
+        }
+    }
+
+    public function decreaseQuantity(): void
+    {
+        if ($this->quantity > 1) {
+            $this->quantity--;
+        }
+    }
+
+    public function toggleFavorite(): void
+    {
+        $user = Auth::user();
+
+        // Pengunjung diarahkan login, lalu kembali ke halaman produk ini.
+        if (! $user) {
+            session(['url.intended' => route('shop.product', $this->product->slug)]);
+            $this->redirectRoute('login');
+
+            return;
+        }
+
+        if ($user->isAdmin()) {
+            Flux::toast(variant: 'warning', text: 'Akun Admin tidak punya daftar favorit. Gunakan akun User.');
+
+            return;
+        }
+
+        $nowFavorite = app(FavoriteService::class)->toggle($user->id, $this->product->id);
+
+        unset($this->isFavorite);
+
+        Flux::toast(
+            variant: 'success',
+            text: $nowFavorite ? 'Ditambahkan ke favorit.' : 'Dihapus dari favorit.',
+        );
+    }
+
+    public function addToCart(): void
+    {
+        $user = Auth::user();
+
+        // Pengunjung diarahkan login, lalu kembali ke halaman produk ini.
+        if (! $user) {
+            session(['url.intended' => route('shop.product', $this->product->slug)]);
+            $this->redirectRoute('login');
+
+            return;
+        }
+
+        if ($user->isAdmin()) {
+            Flux::toast(variant: 'warning', text: 'Akun Admin tidak dapat berbelanja. Gunakan akun User.');
+
+            return;
+        }
+
+        try {
+            app(CartService::class)->add($user, $this->product, $this->quantity);
+        } catch (\InvalidArgumentException $e) {
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        }
+
+        $this->quantity = 1;
+        $this->dispatch('cart-updated');
+
+        Flux::toast(variant: 'success', text: 'Produk ditambahkan ke keranjang.');
+    }
+}; ?>
+
+<div class="space-y-14">
+    @php($summary = $this->ratingSummary)
+
+    <nav class="flex flex-wrap items-center gap-2 text-sm text-slate-500">
+        <a href="{{ route('home') }}" wire:navigate class="hover:text-blue-800 dark:hover:text-blue-400">Beranda</a>
+        <span>/</span>
+        <a href="{{ route('products', ['category' => $this->product->category->slug]) }}" wire:navigate class="hover:text-blue-800 dark:hover:text-blue-400">
+            {{ $this->product->category->name }}
+        </a>
+        <span>/</span>
+        <span class="truncate text-blue-950 dark:text-white">{{ $this->product->name }}</span>
+    </nav>
+
+    <div class="grid gap-10 md:grid-cols-2">
+        {{-- Galeri --}}
+        @php($gallery = $this->gallery)
+
+        <div x-data="{ active: 0, images: @js($gallery) }" class="space-y-4">
+            <div class="flex aspect-square items-center justify-center overflow-hidden rounded-3xl bg-blue-50 dark:bg-zinc-800">
+                @if ($gallery !== [])
+                    <img :src="images[active]" src="{{ $gallery[0] }}" alt="{{ $this->product->name }}" class="size-full object-cover">
+                @else
+                    <flux:icon name="photo" class="size-20 text-blue-300" />
+                @endif
+            </div>
+
+            @if (count($gallery) > 1)
+                <div class="grid grid-cols-5 gap-3">
+                    @foreach ($gallery as $index => $url)
+                        <button
+                            type="button"
+                            wire:key="thumb-{{ $index }}"
+                            @click="active = {{ $index }}"
+                            :class="active === {{ $index }} ? 'ring-2 ring-blue-700' : 'opacity-70 hover:opacity-100'"
+                            aria-label="Lihat foto {{ $index + 1 }}"
+                            class="aspect-square overflow-hidden rounded-xl bg-blue-50 transition dark:bg-zinc-800"
+                        >
+                            <img src="{{ $url }}" alt="" loading="lazy" class="size-full object-cover">
+                        </button>
+                    @endforeach
+                </div>
+            @endif
+        </div>
+
+        <div class="space-y-6">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800 dark:bg-zinc-800 dark:text-blue-400">
+                    {{ $this->product->category->name }}
+                </span>
+                @if ($this->product->is_featured)
+                    <span class="rounded-full bg-blue-800 px-3 py-1 text-xs font-semibold text-white">Unggulan</span>
+                @endif
+            </div>
+
+            <div class="flex items-start justify-between gap-4">
+                <h1 class="text-3xl font-bold tracking-tight text-blue-950 sm:text-4xl dark:text-white">{{ $this->product->name }}</h1>
+
+                @unless (auth()->user()?->isAdmin())
+                    <button
+                        type="button"
+                        wire:click="toggleFavorite"
+                        wire:loading.attr="disabled"
+                        wire:target="toggleFavorite"
+                        aria-pressed="{{ $this->isFavorite ? 'true' : 'false' }}"
+                        aria-label="{{ $this->isFavorite ? 'Hapus dari favorit' : 'Tambah ke favorit' }}"
+                        class="flex size-11 shrink-0 items-center justify-center rounded-full border border-blue-100 bg-white transition hover:bg-blue-50 disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-900 dark:hover:bg-zinc-800"
+                    >
+                        @if ($this->isFavorite)
+                            <flux:icon name="heart" variant="solid" class="size-6 text-red-500" />
+                        @else
+                            <flux:icon name="heart" class="size-6 text-blue-900/60 dark:text-zinc-300" />
+                        @endif
+                    </button>
+                @endunless
+            </div>
+
+            <a href="#ulasan" class="inline-flex items-center gap-2 text-sm">
+                @if ($summary['count'] > 0)
+                    <x-shop.stars :rating="$summary['average']" />
+                    <span class="font-semibold text-blue-950 dark:text-white">{{ number_format($summary['average'], 1, ',', '.') }}</span>
+                    <span class="text-slate-500">({{ $summary['count'] }} ulasan)</span>
+                @else
+                    <span class="text-slate-500">Belum ada ulasan</span>
+                @endif
+            </a>
+
+            @if ($this->product->seller)
+                <p class="text-sm text-slate-500">
+                    Dijual oleh
+                    <a href="{{ route('store.show', $this->product->seller->slug) }}" wire:navigate class="font-semibold text-blue-950 hover:underline dark:text-white">{{ $this->product->seller->store_name }}</a>
+                    @if ($this->product->seller->reviews_count > 0)
+                        <span class="ms-2 inline-flex items-center gap-1 text-slate-500">
+                            <flux:icon name="star" variant="solid" class="size-4 text-amber-400" />
+                            {{ number_format((float) $this->product->seller->reviews_avg_rating, 1) }} ({{ $this->product->seller->reviews_count }})
+                        </span>
+                    @endif
+                </p>
+            @endif
+
+            <div class="text-3xl font-bold text-blue-800 dark:text-blue-400">
+                <x-shop.price :product="$this->product" :badge="true" />
+            </div>
+
+            <div>
+                @if ($this->product->isOutOfStock())
+                    <flux:badge color="red">Stok habis</flux:badge>
+                @elseif ($this->product->isLowStock())
+                    <flux:badge color="amber">Stok terbatas, tersisa {{ $this->product->stock }}</flux:badge>
+                @else
+                    <flux:badge color="green">Tersedia ({{ $this->product->stock }} stok)</flux:badge>
+                @endif
+            </div>
+
+            @if ($this->product->isOutOfStock())
+                <flux:button disabled>Stok habis</flux:button>
+            @else
+                <div class="flex flex-wrap items-center gap-3">
+                    <div class="inline-flex items-center rounded-full border border-slate-300 dark:border-zinc-600">
+                        <button
+                            type="button"
+                            wire:click="decreaseQuantity"
+                            @disabled($quantity <= 1)
+                            aria-label="Kurangi jumlah"
+                            class="rounded-s-full px-4 py-3 text-slate-700 hover:bg-blue-50 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                        >
+                            <flux:icon name="minus" class="size-4" />
+                        </button>
+
+                        <span class="w-10 text-center text-sm font-semibold text-blue-950 dark:text-white">{{ $quantity }}</span>
+
+                        <button
+                            type="button"
+                            wire:click="increaseQuantity"
+                            @disabled($quantity >= $this->product->stock)
+                            aria-label="Tambah jumlah"
+                            class="rounded-e-full px-4 py-3 text-slate-700 hover:bg-blue-50 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                        >
+                            <flux:icon name="plus" class="size-4" />
+                        </button>
+                    </div>
+
+                    <button
+                        type="button"
+                        wire:click="addToCart"
+                        wire:loading.attr="disabled"
+                        wire:target="addToCart"
+                        class="inline-flex items-center gap-2 rounded-full bg-blue-800 px-6 py-3 text-sm font-semibold text-white transition hover:bg-blue-900 disabled:opacity-60"
+                    >
+                        <flux:icon name="shopping-cart" class="size-4" />
+                        Tambah ke Keranjang
+                    </button>
+                </div>
+            @endif
+
+            @unless (auth()->user()?->isAdmin())
+                <div>
+                    <a
+                        href="{{ route('chat', ['produk' => $this->product->slug]) }}"
+                        wire:navigate
+                        class="inline-flex items-center gap-2 rounded-full border border-slate-300 px-5 py-2.5 text-sm font-semibold text-blue-950 transition hover:bg-slate-50 dark:border-zinc-600 dark:text-white dark:hover:bg-zinc-800"
+                    >
+                        <flux:icon name="chat-bubble-left-right" class="size-4" />
+                        Tanya Penjual
+                    </a>
+                </div>
+            @endunless
+
+            {{-- Akordeon --}}
+            <div class="divide-y divide-blue-100 border-y border-blue-100 dark:divide-zinc-700 dark:border-zinc-700">
+                <div x-data="{ open: true }">
+                    <button type="button" @click="open = ! open" class="flex w-full items-center justify-between py-4 text-start font-semibold text-blue-950 dark:text-white">
+                        Deskripsi
+                        <span class="transition" :class="open && 'rotate-180'">
+                            <flux:icon name="chevron-down" class="size-5" />
+                        </span>
+                    </button>
+
+                    <div x-show="open" x-collapse>
+                        <p class="whitespace-pre-line pb-4 text-slate-600 dark:text-zinc-400">{{ $this->product->description ?: 'Belum ada deskripsi untuk produk ini.' }}</p>
+                    </div>
+                </div>
+
+                <div x-data="{ open: false }">
+                    <button type="button" @click="open = ! open" class="flex w-full items-center justify-between py-4 text-start font-semibold text-blue-950 dark:text-white">
+                        Informasi produk
+                        <span class="transition" :class="open && 'rotate-180'">
+                            <flux:icon name="chevron-down" class="size-5" />
+                        </span>
+                    </button>
+
+                    <div x-show="open" x-collapse x-cloak>
+                        <dl class="space-y-2 pb-4 text-sm">
+                            <div class="flex justify-between gap-4">
+                                <dt class="text-slate-500">Kategori</dt>
+                                <dd class="font-medium text-blue-950 dark:text-white">{{ $this->product->category->name }}</dd>
+                            </div>
+                            <div class="flex justify-between gap-4">
+                                <dt class="text-slate-500">Stok</dt>
+                                <dd class="font-medium text-blue-950 dark:text-white">{{ $this->product->stock }}</dd>
+                            </div>
+                        </dl>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {{-- Ulasan --}}
+    <section id="ulasan" class="scroll-mt-24 space-y-6">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+            <h2 class="text-2xl font-bold tracking-tight text-blue-950 dark:text-white">Ulasan pelanggan</h2>
+
+            @if ($summary['count'] > 0)
+                <div class="flex items-center gap-2">
+                    <span class="text-3xl font-bold text-blue-950 dark:text-white">{{ number_format($summary['average'], 1, ',', '.') }}</span>
+                    <div>
+                        <x-shop.stars :rating="$summary['average']" size="size-5" />
+                        <div class="text-xs text-slate-500">{{ $summary['count'] }} ulasan</div>
+                    </div>
+                </div>
+            @endif
+        </div>
+
+        @if ($this->canReview)
+            <form wire:submit="submitReview" novalidate class="space-y-4 rounded-2xl border border-blue-100 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
+                <div class="font-semibold text-blue-950 dark:text-white">
+                    {{ $this->myReview ? 'Ubah ulasanmu' : 'Tulis ulasan' }}
+                </div>
+
+                <div class="flex items-center gap-1" role="group" aria-label="Pilih rating">
+                    @foreach (range(1, 5) as $star)
+                        <button
+                            type="button"
+                            wire:key="rate-{{ $star }}"
+                            wire:click="$set('rating', {{ $star }})"
+                            aria-label="{{ $star }} bintang"
+                            aria-pressed="{{ $rating >= $star ? 'true' : 'false' }}"
+                            class="rounded p-0.5 transition hover:scale-110"
+                        >
+                            <flux:icon
+                                name="star"
+                                variant="solid"
+                                class="size-8 {{ $rating >= $star ? 'text-amber-400' : 'text-blue-100 dark:text-zinc-700' }}"
+                            />
+                        </button>
+                    @endforeach
+                </div>
+
+                <flux:error name="rating" />
+
+                <flux:textarea wire:model="comment" rows="3" placeholder="Ceritakan pengalamanmu dengan produk ini (opsional)" />
+                <flux:error name="comment" />
+
+                <button
+                    type="submit"
+                    wire:loading.attr="disabled"
+                    wire:target="submitReview"
+                    class="inline-flex items-center rounded-full bg-blue-800 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-900 disabled:opacity-60"
+                >
+                    Kirim ulasan
+                </button>
+            </form>
+        @elseif (auth()->check() && ! auth()->user()->isAdmin())
+            <p class="rounded-2xl bg-blue-50 px-5 py-4 text-sm text-blue-900/80 dark:bg-zinc-800 dark:text-zinc-300">
+                Kamu bisa menulis ulasan setelah pesanan produk ini berstatus Selesai.
+            </p>
+        @endif
+
+        @if ($this->reviews->isEmpty())
+            <p class="text-sm text-slate-500">Belum ada ulasan untuk produk ini.</p>
+        @else
+            <ul class="divide-y divide-blue-100 dark:divide-zinc-700">
+                @foreach ($this->reviews as $review)
+                    <li class="space-y-2 py-5" wire:key="review-{{ $review->id }}">
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <x-shop.stars :rating="$review->rating" />
+                            <span class="text-sm font-semibold text-blue-950 dark:text-white">{{ $review->reviewerName() }}</span>
+                            <span class="text-xs text-slate-500">{{ $review->created_at?->format('d/m/Y') }}</span>
+                        </div>
+
+                        @if ($review->comment)
+                            <p class="whitespace-pre-line text-sm text-slate-600 dark:text-zinc-400">{{ $review->comment }}</p>
+                        @endif
+                    </li>
+                @endforeach
+            </ul>
+
+            @if ($summary['count'] > $this->reviews->count())
+                <button
+                    type="button"
+                    wire:click="showMoreReviews"
+                    class="rounded-full border border-blue-200 px-5 py-2 text-sm font-medium text-blue-800 transition hover:bg-blue-50"
+                >
+                    Tampilkan lebih banyak
+                </button>
+            @endif
+        @endif
+    </section>
+
+    @if ($this->related->isNotEmpty())
+        <section class="space-y-6">
+            <h2 class="text-2xl font-bold tracking-tight text-blue-950 dark:text-white">Produk terkait</h2>
+
+            <div class="grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-4">
+                @foreach ($this->related as $product)
+                    <x-shop.product-card :product="$product" wire:key="related-{{ $product->id }}" />
+                @endforeach
+            </div>
+        </section>
+    @endif
+</div>
+=== resources\views\pages\shop\⚡checkout.blade.php
+<?php
+
+use App\Actions\Orders\PlaceOrder;
+use App\Concerns\AddressValidationRules;
+use App\Exceptions\ReferralException;
+use App\Exceptions\VoucherException;
+use App\Models\Address;
+use App\Models\AffiliateProfile;
+use App\Models\Voucher;
+use App\Services\CartService;
+use App\Services\ReferralService;
+use App\Services\VoucherService;
+use App\Support\ReferralLink;
+use App\Support\StoreSettings;
+use Flux\Flux;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Layout('layouts.checkout')] #[Title('Checkout')] class extends Component {
+    use AddressValidationRules;
+
+    public string $selectedAddressId = '';
+    public string $recipient_name = '';
+    public string $phone = '';
+    public string $address = '';
+    public string $city = '';
+    public string $province = '';
+    public string $postal_code = '';
+    public string $notes = '';
+    public bool $saveAddress = false;
+    public string $label = 'Rumah';
+
+    /** Isi kolom kode voucher yang sedang diketik. */
+    public string $voucherInput = '';
+
+    /** Kode voucher yang sudah dipakai; divalidasi ulang di server setiap render dan saat memesan. */
+    #[Locked]
+    public string $voucherCode = '';
+
+    /** Isi kolom kode referral yang sedang diketik. */
+    public string $referralInput = '';
+
+    /** Kode referral yang sudah dipakai; divalidasi ulang di server setiap render dan saat memesan. */
+    #[Locked]
+    public string $referralCode = '';
+
+    public function mount(): void
+    {
+        if ($this->items->isEmpty()) {
+            Flux::toast(variant: 'warning', text: 'Keranjang Anda masih kosong.');
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        if ($this->items->contains(fn ($item) => $item->problem() !== null)) {
+            Flux::toast(variant: 'warning', text: 'Ada produk di keranjang yang perlu disesuaikan sebelum checkout.');
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        $user = Auth::user();
+        $default = $user->addresses()->orderByDesc('is_default')->latest('id')->first();
+
+        if ($default) {
+            $this->selectedAddressId = (string) $default->id;
+            $this->fillFrom($default);
+        } else {
+            $this->recipient_name = $user->name;
+        }
+
+        // TAUTAN REFERRAL: hapus baris ini dan method applyReferralFromLink() bila fitur tautan tidak dipakai.
+        $this->applyReferralFromLink();
+    }
+
+    /**
+     * TAUTAN REFERRAL: pakai kode dari tautan (?ref=) yang tersimpan di cookie.
+     * Diam-diam: kode yang tidak berlaku (atau milik pembeli sendiri) diabaikan tanpa pesan.
+     */
+    private function applyReferralFromLink(): void
+    {
+        $code = ReferralLink::normalize(request()->cookie(ReferralLink::COOKIE));
+
+        if ($code === null) {
+            return;
+        }
+
+        try {
+            app(ReferralService::class)->resolve($code, Auth::user());
+        } catch (ReferralException) {
+            return;
+        }
+
+        $this->referralCode = $code;
+    }
+
+    #[Computed]
+    public function items(): Collection
+    {
+        return app(CartService::class)->items(Auth::user());
+    }
+
+    /** Jumlah barang sebelum potongan voucher. */
+    #[Computed]
+    public function subtotal(): int
+    {
+        return (int) $this->items->sum(fn ($item) => $item->subtotal());
+    }
+
+    /**
+     * Nilai barang per toko (kunci 0 = toko admin), sama dengan pengelompokan saat memesan.
+     *
+     * @return array<int, int>
+     */
+    #[Computed]
+    public function groupSubtotals(): array
+    {
+        return $this->items
+            ->groupBy(fn ($item) => $item->product->seller_profile_id ?? 0)
+            ->map(fn ($group) => (int) $group->sum(fn ($item) => $item->subtotal()))
+            ->sortKeys()
+            ->all();
+    }
+
+    /** Voucher yang sedang dipakai, atau null bila belum ada atau sudah tidak berlaku. */
+    #[Computed]
+    public function activeVoucher(): ?Voucher
+    {
+        if ($this->voucherCode === '') {
+            return null;
+        }
+
+        try {
+            return app(VoucherService::class)->resolve($this->voucherCode, Auth::user(), $this->subtotal);
+        } catch (VoucherException) {
+            return null;
+        }
+    }
+
+    #[Computed]
+    public function discount(): int
+    {
+        return $this->activeVoucher?->discountFor($this->subtotal) ?? 0;
+    }
+
+    /** Affiliate pemilik kode referral yang sedang dipakai, atau null bila belum ada atau sudah tidak berlaku. */
+    #[Computed]
+    public function activeAffiliate(): ?AffiliateProfile
+    {
+        if ($this->referralCode === '') {
+            return null;
+        }
+
+        try {
+            return app(ReferralService::class)->resolve($this->referralCode, Auth::user());
+        } catch (ReferralException) {
+            return null;
+        }
+    }
+
+    /** Total diskon referral dari semua pesanan, dihitung persis seperti saat memesan. */
+    #[Computed]
+    public function referralDiscount(): int
+    {
+        if ($this->activeAffiliate === null) {
+            return 0;
+        }
+
+        $allocated = $this->activeVoucher
+            ? PlaceOrder::allocateDiscount($this->groupSubtotals, $this->discount)
+            : array_fill_keys(array_keys($this->groupSubtotals), 0);
+
+        return array_sum(PlaceOrder::referralDiscounts(
+            $this->groupSubtotals,
+            $allocated,
+            StoreSettings::referralDiscountRate(),
+        ));
+    }
+
+    #[Computed]
+    public function total(): int
+    {
+        return $this->subtotal - $this->discount - $this->referralDiscount;
+    }
+
+    #[Computed]
+    public function addresses(): Collection
+    {
+        return Auth::user()->addresses()->orderByDesc('is_default')->latest('id')->get();
+    }
+
+    public function applyVoucher(): void
+    {
+        $this->resetErrorBag('voucherInput');
+
+        $code = Voucher::normalize($this->voucherInput);
+
+        if ($code === '') {
+            $this->addError('voucherInput', 'Masukkan kode voucher.');
+
+            return;
+        }
+
+        try {
+            app(VoucherService::class)->resolve($code, Auth::user(), $this->subtotal);
+        } catch (VoucherException $e) {
+            $this->addError('voucherInput', $e->getMessage());
+
+            return;
+        }
+
+        $this->voucherCode = $code;
+        $this->voucherInput = '';
+        unset($this->activeVoucher, $this->discount, $this->referralDiscount, $this->total);
+
+        Flux::toast(variant: 'success', text: 'Voucher dipakai.');
+    }
+
+    public function removeVoucher(): void
+    {
+        $this->voucherCode = '';
+        unset($this->activeVoucher, $this->discount, $this->referralDiscount, $this->total);
+    }
+
+    public function applyReferral(): void
+    {
+        $this->resetErrorBag('referralInput');
+
+        $code = AffiliateProfile::normalizeCode($this->referralInput);
+
+        try {
+            app(ReferralService::class)->resolve($code, Auth::user());
+        } catch (ReferralException $e) {
+            $this->addError('referralInput', $e->getMessage());
+
+            return;
+        }
+
+        $this->referralCode = $code;
+        $this->referralInput = '';
+        unset($this->activeAffiliate, $this->referralDiscount, $this->total);
+
+        Flux::toast(variant: 'success', text: 'Kode referral dipakai.');
+    }
+
+    public function removeReferral(): void
+    {
+        $this->referralCode = '';
+        unset($this->activeAffiliate, $this->referralDiscount, $this->total);
+    }
+
+    public function updatedSelectedAddressId(string $value): void
+    {
+        $this->resetValidation();
+
+        if ($value === '') {
+            $this->reset(['phone', 'address', 'city', 'province', 'postal_code']);
+            $this->recipient_name = Auth::user()->name;
+
+            return;
+        }
+
+        $saved = Auth::user()->addresses()->find($value);
+
+        if ($saved) {
+            $this->saveAddress = false;
+            $this->fillFrom($saved);
+        }
+    }
+
+    private function fillFrom(Address $saved): void
+    {
+        $this->recipient_name = $saved->recipient_name;
+        $this->phone = $saved->phone;
+        $this->address = $saved->address;
+        $this->city = $saved->city;
+        $this->province = $saved->province;
+        $this->postal_code = $saved->postal_code;
+    }
+
+    protected function rules(): array
+    {
+        return [
+            ...$this->addressRules(),
+            'notes' => ['nullable', 'string', 'max:500'],
+            'saveAddress' => ['boolean'],
+            'label' => [Rule::requiredIf($this->saveAddress && $this->selectedAddressId === ''), 'nullable', 'string', 'max:50'],
+        ];
+    }
+
+    public function placeOrder(): void
+    {
+        $validated = $this->validate();
+
+        // Kode referral yang tadinya berlaku tapi sudah tidak berlaku: jangan diam-diam memesan tanpa diskon.
+        if ($this->referralCode !== '' && $this->activeAffiliate === null) {
+            $this->referralCode = '';
+            unset($this->activeAffiliate, $this->referralDiscount, $this->total);
+
+            $message = 'Kode referral sudah tidak berlaku. Total pesananmu diperbarui, periksa lagi sebelum memesan.';
+            $this->addError('referralInput', $message);
+            Flux::toast(variant: 'danger', text: $message);
+
+            return;
+        }
+
+        $user = Auth::user();
+
+        try {
+            $order = app(PlaceOrder::class)->handle($user, [
+                'recipient_name' => trim($validated['recipient_name']),
+                'phone' => trim($validated['phone']),
+                'shipping_address' => trim($validated['address']),
+                'city' => trim($validated['city']),
+                'province' => trim($validated['province']),
+                'postal_code' => $validated['postal_code'],
+                'notes' => trim($validated['notes'] ?? '') ?: null,
+            ], $this->activeVoucher?->code, $this->activeAffiliate?->code);
+        } catch (VoucherException $e) {
+            // Voucher gagal di detik terakhir (misalnya kuota baru habis): tetap di checkout.
+            $this->voucherCode = '';
+            unset($this->activeVoucher, $this->discount, $this->referralDiscount, $this->total);
+            $this->addError('voucherInput', $e->getMessage());
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        } catch (ReferralException $e) {
+            // Kode referral gagal di detik terakhir (misalnya affiliate baru ditangguhkan): tetap di checkout.
+            $this->referralCode = '';
+            unset($this->activeAffiliate, $this->referralDiscount, $this->total);
+            $this->addError('referralInput', $e->getMessage());
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+
+            return;
+        } catch (\InvalidArgumentException $e) {
+            Flux::toast(variant: 'danger', text: $e->getMessage());
+            $this->redirectRoute('cart', navigate: true);
+
+            return;
+        }
+
+        if ($validated['saveAddress'] && $this->selectedAddressId === '') {
+            $user->addresses()->create([
+                'label' => trim($validated['label']),
+                'recipient_name' => trim($validated['recipient_name']),
+                'phone' => trim($validated['phone']),
+                'address' => trim($validated['address']),
+                'city' => trim($validated['city']),
+                'province' => trim($validated['province']),
+                'postal_code' => $validated['postal_code'],
+                'is_default' => ! $user->addresses()->exists(),
+            ]);
+        }
+
+        $this->redirectRoute('checkout.success', $order, navigate: true);
+    }
+}; ?>
+
+<div>
+    <div class="mb-8">
+        <h1 class="text-4xl font-bold tracking-tight text-blue-950 dark:text-white">Checkout</h1>
+        <p class="mt-1 text-blue-900/70 dark:text-zinc-400">Lengkapi data di bawah untuk menyelesaikan pesananmu.</p>
+    </div>
+
+    <form wire:submit="placeOrder" novalidate>
+        <div class="grid items-start gap-6 lg:grid-cols-3">
+            <div class="space-y-6 lg:col-span-2">
+                {{-- 1. Kontak --}}
+                <section class="rounded-2xl border border-blue-100 bg-white p-6 dark:border-zinc-700 dark:bg-zinc-900">
+                    <div class="mb-5 flex items-center gap-3">
+                        <span class="flex size-8 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white">1</span>
+                        <h2 class="text-xl font-semibold text-blue-950 dark:text-white">Kontak</h2>
+                    </div>
+
+                    <div class="grid gap-5 sm:grid-cols-2">
+                        <flux:input label="Email" type="email" value="{{ auth()->user()->email }}" readonly />
+                        <flux:input wire:model="phone" label="Nomor telepon" type="tel" inputmode="tel" placeholder="08xxxxxxxxxx" autocomplete="tel" />
+                    </div>
+                </section>
+
+                {{-- 2. Alamat pengiriman --}}
+                <section class="rounded-2xl border border-blue-100 bg-white p-6 dark:border-zinc-700 dark:bg-zinc-900">
+                    <div class="mb-5 flex items-center gap-3">
+                        <span class="flex size-8 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white">2</span>
+                        <h2 class="text-xl font-semibold text-blue-950 dark:text-white">Alamat pengiriman</h2>
+                    </div>
+
+                    <div class="space-y-5">
+                        @if ($this->addresses->isNotEmpty())
+                            <flux:field>
+                                <flux:label>Alamat tersimpan</flux:label>
+                                <x-admin.select wire:model.live="selectedAddressId">
+                                    <option value="">Gunakan alamat baru</option>
+                                    @foreach ($this->addresses as $saved)
+                                        <option value="{{ $saved->id }}">{{ $saved->label }} - {{ $saved->recipient_name }}, {{ $saved->city }}</option>
+                                    @endforeach
+                                </x-admin.select>
+                            </flux:field>
+                        @endif
+
+                        <flux:input wire:model="recipient_name" label="Nama penerima" type="text" placeholder="Nama lengkap" autocomplete="name" />
+
+                        <flux:textarea wire:model="address" label="Alamat lengkap" rows="3" placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan" />
+
+                        <div class="grid gap-5 sm:grid-cols-2">
+                            <flux:input wire:model="province" label="Provinsi" type="text" />
+                            <flux:input wire:model="city" label="Kota / Kabupaten" type="text" />
+                        </div>
+
+                        <div class="grid gap-5 sm:grid-cols-2">
+                            <flux:input wire:model="postal_code" label="Kode pos" type="text" inputmode="numeric" maxlength="5" />
+                            <flux:input wire:model="notes" label="Catatan untuk penjual (opsional)" type="text" placeholder="Contoh: titip di satpam" />
+                        </div>
+
+                        @if ($selectedAddressId === '')
+                            <div class="space-y-3 border-t border-blue-100 pt-4 dark:border-zinc-700">
+                                <flux:checkbox wire:model.live="saveAddress" label="Simpan alamat ini untuk pembelian berikutnya" />
+
+                                @if ($saveAddress)
+                                    <flux:input wire:model="label" label="Simpan sebagai" type="text" placeholder="Contoh: Rumah, Kantor" />
+                                @endif
+                            </div>
+                        @endif
+                    </div>
+                </section>
+
+                <p class="text-sm text-blue-900/60 dark:text-zinc-400">
+                    Pesanan dibuat dengan status Pending. Pembayaran dan pengiriman dikonfirmasi oleh toko.
+                </p>
+
+                <button
+                    type="submit"
+                    wire:loading.attr="disabled"
+                    wire:target="placeOrder"
+                    class="w-full rounded-full bg-blue-700 px-6 py-3.5 text-base font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                >
+                    <span wire:loading.remove wire:target="placeOrder">Buat Pesanan</span>
+                    <span wire:loading wire:target="placeOrder">Memproses...</span>
+                </button>
+            </div>
+
+            {{-- Ringkasan --}}
+            <aside class="rounded-3xl bg-blue-50 p-6 lg:sticky lg:top-6 dark:bg-zinc-800">
+                <h2 class="text-2xl font-bold tracking-tight text-blue-950 dark:text-white">Pesanan kamu</h2>
+
+                <ul class="mt-5 space-y-4">
+                    @foreach ($this->items as $item)
+                        <li class="flex items-center gap-3" wire:key="line-{{ $item->id }}">
+                            <div class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white dark:bg-zinc-700">
+                                @if ($item->product->image_path)
+                                    <img src="{{ $item->product->imageUrl() }}" alt="{{ $item->product->name }}" class="size-full object-cover">
+                                @else
+                                    <flux:icon name="photo" class="size-6 text-blue-300" />
+                                @endif
+                            </div>
+
+                            <div class="min-w-0 flex-1">
+                                <div class="line-clamp-2 text-sm font-medium text-blue-950 dark:text-white">{{ $item->product->name }}</div>
+                                <div class="text-xs text-blue-900/60 dark:text-zinc-400">{{ $item->quantity }} x <x-shop.price :product="$item->product" /></div>
+                            </div>
+
+                            <div class="whitespace-nowrap text-sm font-medium text-blue-950 dark:text-white">
+                                {{ \App\Support\Rupiah::format($item->subtotal()) }}
+                            </div>
+                        </li>
+                    @endforeach
+                </ul>
+
+                @php($storeCount = $this->items->pluck('product.seller_profile_id')->unique()->count())
+
+                @if ($storeCount > 1)
+                    <p class="mt-4 rounded-xl bg-white px-3 py-2 text-xs text-blue-900/70 dark:bg-zinc-700 dark:text-zinc-300">
+                        Barangmu berasal dari {{ $storeCount }} toko, jadi akan dibuat {{ $storeCount }} pesanan terpisah.
+                    </p>
+                @endif
+
+                <div class="mt-5 space-y-2 border-t border-blue-200/70 pt-4 text-sm dark:border-zinc-600">
+                    <div class="flex justify-between">
+                        <span class="text-blue-900/70 dark:text-zinc-400">Subtotal</span>
+                        <span class="text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->subtotal) }}</span>
+                    </div>
+                </div>
+
+                {{-- Voucher --}}
+                <div class="mt-4 space-y-3 border-t border-blue-200/70 pt-4 text-sm dark:border-zinc-600">
+                    @if ($this->activeVoucher)
+                        <div class="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 dark:bg-zinc-700">
+                            <div class="min-w-0">
+                                <div class="font-semibold text-blue-950 dark:text-white">{{ $this->activeVoucher->code }}</div>
+                                <div class="text-xs text-blue-900/60 dark:text-zinc-400">Voucher dipakai</div>
+                            </div>
+                            <button type="button" wire:click="removeVoucher" class="text-xs font-medium text-red-600 hover:underline">Hapus</button>
+                        </div>
+
+                        <div class="flex justify-between">
+                            <span class="text-blue-900/70 dark:text-zinc-400">Potongan voucher</span>
+                            <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($this->discount) }}</span>
+                        </div>
+                    @else
+                        <div>
+                            <div class="flex items-start gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <flux:input
+                                        wire:model="voucherInput"
+                                        wire:keydown.enter.prevent="applyVoucher"
+                                        type="text"
+                                        placeholder="Kode voucher"
+                                        autocomplete="off"
+                                        class="uppercase"
+                                    />
+                                </div>
+                                <button
+                                    type="button"
+                                    wire:click="applyVoucher"
+                                    wire:loading.attr="disabled"
+                                    wire:target="applyVoucher"
+                                    class="rounded-full bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                                >Pakai</button>
+                            </div>
+                            <flux:error name="voucherInput" />
+                        </div>
+                    @endif
+                </div>
+
+                {{-- Kode referral --}}
+                <div class="mt-4 space-y-3 border-t border-blue-200/70 pt-4 text-sm dark:border-zinc-600">
+                    @if ($this->activeAffiliate)
+                        <div class="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 dark:bg-zinc-700">
+                            <div class="min-w-0">
+                                <div class="font-semibold text-blue-950 dark:text-white">{{ $this->activeAffiliate->code }}</div>
+                                <div class="text-xs text-blue-900/60 dark:text-zinc-400">Kode referral dipakai</div>
+                            </div>
+                            <button type="button" wire:click="removeReferral" class="text-xs font-medium text-red-600 hover:underline">Hapus</button>
+                        </div>
+
+                        @if ($this->referralDiscount > 0)
+                            <div class="flex justify-between">
+                                <span class="text-blue-900/70 dark:text-zinc-400">Diskon referral ({{ \App\Support\StoreSettings::formatPercent(\App\Support\StoreSettings::referralDiscountRate()) }}%)</span>
+                                <span class="font-medium text-green-600">-{{ \App\Support\Rupiah::format($this->referralDiscount) }}</span>
+                            </div>
+                        @endif
+                    @else
+                        {{-- KODE MANUAL (mulai): hapus sampai "selesai" bila client hanya mau tautan --}}
+                        <div class="flex items-start gap-2">
+                            <div class="min-w-0 flex-1">
+                                <flux:input
+                                    wire:model="referralInput"
+                                    wire:keydown.enter.prevent="applyReferral"
+                                    type="text"
+                                    placeholder="Kode referral (opsional)"
+                                    autocomplete="off"
+                                    class="uppercase"
+                                />
+                            </div>
+                            <button
+                                type="button"
+                                wire:click="applyReferral"
+                                wire:loading.attr="disabled"
+                                wire:target="applyReferral"
+                                class="rounded-full bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                            >Pakai</button>
+                        </div>
+                        {{-- KODE MANUAL (selesai) --}}
+                    @endif
+
+                    <flux:error name="referralInput" />
+                </div>
+
+                <div class="mt-4 flex items-baseline justify-between border-t border-blue-200/70 pt-4 dark:border-zinc-600">
+                    <span class="text-lg font-semibold text-blue-950 dark:text-white">Total</span>
+                    <span class="text-2xl font-bold text-blue-950 dark:text-white">{{ \App\Support\Rupiah::format($this->total) }}</span>
+                </div>
+
+                <a href="{{ route('cart') }}" wire:navigate class="mt-5 inline-block text-sm font-medium text-blue-700 hover:underline">&larr; Kembali ke keranjang</a>
+            </aside>
+        </div>
+    </form>
+</div>
+=== app\Actions\Orders\PlaceOrder.php
+<?php
+
+namespace App\Actions\Orders;
+
+use App\Enums\OrderStatus;
+use App\Exceptions\ReferralException;
+use App\Exceptions\VoucherException;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\User;
+use App\Models\Voucher;
+use App\Services\ReferralService;
+use App\Services\VoucherService;
+use App\Support\StoreSettings;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+
+class PlaceOrder
+{
+    /**
+     * Buat pesanan dari isi keranjang dan kurangi stok, dalam satu transaksi.
+     * Barang dari toko yang berbeda dipecah menjadi satu pesanan per toko; semuanya
+     * diikat satu checkout_ref. Yang dikembalikan adalah pesanan pertama dari checkout ini.
+     *
+     * @param  array{recipient_name: string, phone: string, shipping_address: string, city: string, province: string, postal_code: string, notes: ?string}  $shipping
+     *
+     * @throws VoucherException jika kode voucher tidak bisa dipakai
+     * @throws ReferralException jika kode referral tidak bisa dipakai
+     * @throws InvalidArgumentException jika keranjang kosong, produk tidak tersedia, atau stok kurang
+     */
+    public function handle(User $user, array $shipping, ?string $voucherCode = null, ?string $referralCode = null): Order
+    {
+        return DB::transaction(function () use ($user, $shipping, $voucherCode, $referralCode): Order {
+            $cart = $user->cart()->first();
+            $cartItems = $cart?->items()->with('product')->orderBy('product_id')->get();
+
+            if ($cart === null || $cartItems === null || $cartItems->isEmpty()) {
+                throw new InvalidArgumentException('Keranjang Anda kosong.');
+            }
+
+            // Kunci baris produk (urut berdasarkan id) agar checkout bersamaan tidak membuat stok minus.
+            $products = Product::query()
+                ->whereIn('id', $cartItems->pluck('product_id'))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            /** @var list<array{0: Product, 1: int}> $lines */
+            $lines = [];
+
+            foreach ($cartItems as $item) {
+                $product = $products->get($item->product_id);
+                $name = $item->product->name;
+
+                if (! $product || ! $product->isAvailable()) {
+                    throw new InvalidArgumentException("{$name} sudah tidak tersedia. Hapus dari keranjang.");
+                }
+
+                if ($product->isOwnedBy($user)) {
+                    throw new InvalidArgumentException("{$name} adalah produk tokomu sendiri. Hapus dari keranjang.");
+                }
+
+                if ($product->stock < $item->quantity) {
+                    throw new InvalidArgumentException(
+                        "Stok {$product->name} hanya tersisa {$product->stock}. Sesuaikan jumlah di keranjang."
+                    );
+                }
+
+                $lines[] = [$product, $item->quantity];
+            }
+
+            // Kelompokkan per toko: kunci 0 = toko (admin), selain itu id profil penjual.
+            $grouped = collect($lines)
+                ->groupBy(fn (array $line) => $line[0]->seller_profile_id ?? 0)
+                ->sortKeys();
+
+            /** @var array<int, int> $groupSubtotals */
+            $groupSubtotals = $grouped
+                ->map(fn (Collection $group) => (int) $group->sum(fn (array $line) => $line[0]->effectivePrice() * $line[1]))
+                ->all();
+
+            $subtotal = array_sum($groupSubtotals);
+
+            $voucher = null;
+            $allocated = array_fill_keys(array_keys($groupSubtotals), 0);
+
+            if (filled($voucherCode)) {
+                // Kunci baris voucher agar kuota dan batas per pelanggan tidak bisa diterobos bersamaan.
+                $voucher = Voucher::query()
+                    ->where('code', Voucher::normalize($voucherCode))
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($voucher === null) {
+                    throw new VoucherException('Kode voucher tidak ditemukan.');
+                }
+
+                app(VoucherService::class)->validate($voucher, $user, $subtotal);
+
+                $allocated = self::allocateDiscount($groupSubtotals, $voucher->discountFor($subtotal));
+
+                // Kuota terpakai satu kali per checkout, berapa pun jumlah pesanannya.
+                if (array_sum($allocated) > 0) {
+                    $voucher->increment('used_count');
+                }
+            }
+
+            // Kode referral: diskon dihitung dari nilai tiap pesanan setelah voucher.
+            $affiliate = filled($referralCode)
+                ? app(ReferralService::class)->resolve((string) $referralCode, $user)
+                : null;
+
+            $referralDiscounts = $affiliate === null
+                ? array_fill_keys(array_keys($groupSubtotals), 0)
+                : self::referralDiscounts($groupSubtotals, $allocated, StoreSettings::referralDiscountRate());
+
+            $checkoutRef = (string) Str::uuid();
+
+            /** @var list<Order> $orders */
+            $orders = [];
+
+            foreach ($grouped as $sellerKey => $groupLines) {
+                $discount = $allocated[$sellerKey] ?? 0;
+                $referralDiscount = $referralDiscounts[$sellerKey] ?? 0;
+                $usesVoucher = $voucher !== null && $discount > 0;
+
+                $order = $user->orders()->create([
+                    ...$shipping,
+                    'order_number' => $this->generateOrderNumber(),
+                    'checkout_ref' => $checkoutRef,
+                    'seller_profile_id' => $sellerKey === 0 ? null : $sellerKey,
+                    'affiliate_profile_id' => $affiliate?->id,
+                    'status' => OrderStatus::Pending,
+                    'voucher_id' => $usesVoucher ? $voucher->id : null,
+                    'voucher_code' => $usesVoucher ? $voucher->code : null,
+                    'referral_code' => $affiliate?->code,
+                    'discount_amount' => $discount,
+                    'referral_discount' => $referralDiscount,
+                    'total_amount' => $groupSubtotals[$sellerKey] - $discount - $referralDiscount,
+                ]);
+
+                $order->statusHistories()->create([
+                    'status' => OrderStatus::Pending,
+                    'note' => OrderStatus::Pending->historyNote(),
+                ]);
+
+                foreach ($groupLines as [$product, $quantity]) {
+                    $order->items()->create([
+                        'product_id' => $product->id,
+                        'product_name' => $product->name,
+                        'price' => $product->effectivePrice(),
+                        'quantity' => $quantity,
+                    ]);
+
+                    $product->decrement('stock', $quantity);
+                }
+
+                $orders[] = $order;
+            }
+
+            $cart->items()->delete();
+
+            return $orders[0];
+        });
+    }
+
+    /**
+     * Bagi potongan voucher ke tiap pesanan sebanding dengan nilainya. Sisa pembulatan
+     * dibagikan satu rupiah demi satu, dan tiap pesanan tetap membayar minimal Rp 1.
+     *
+     * @param  array<int, int>  $subtotals  nilai barang per pesanan
+     * @return array<int, int>
+     */
+    public static function allocateDiscount(array $subtotals, int $discount): array
+    {
+        $total = array_sum($subtotals);
+        $allocated = [];
+
+        foreach ($subtotals as $key => $subtotal) {
+            $allocated[$key] = $total > 0 ? intdiv($discount * $subtotal, $total) : 0;
+        }
+
+        $left = $discount - array_sum($allocated);
+
+        foreach ($allocated as $key => $value) {
+            if ($left <= 0) {
+                break;
+            }
+
+            if ($value < $subtotals[$key] - 1) {
+                $allocated[$key] = $value + 1;
+                $left--;
+            }
+        }
+
+        return $allocated;
+    }
+
+    /**
+     * Diskon referral per pesanan: persen dari nilai pesanan setelah voucher, dibulatkan ke bawah,
+     * dan pesanan tetap membayar minimal Rp 1. Dipakai juga oleh halaman checkout agar angkanya sama.
+     *
+     * @param  array<int, int>  $subtotals  nilai barang per pesanan
+     * @param  array<int, int>  $voucherDiscounts  potongan voucher per pesanan
+     * @return array<int, int>
+     */
+    public static function referralDiscounts(array $subtotals, array $voucherDiscounts, float $rate): array
+    {
+        $basisPoints = (int) round($rate * 100);
+        $discounts = [];
+
+        foreach ($subtotals as $key => $subtotal) {
+            $base = $subtotal - ($voucherDiscounts[$key] ?? 0);
+
+            $discounts[$key] = max(0, min(intdiv($base * $basisPoints, 10000), $base - 1));
+        }
+
+        return $discounts;
+    }
+
+    private function generateOrderNumber(): string
+    {
+        do {
+            $number = 'INV-'.now()->format('Ymd').'-'.Str::upper(Str::random(6));
+        } while (Order::where('order_number', $number)->exists());
+
+        return $number;
+    }
+}
+=== app\Services\CartService.php
+<?php
+
+namespace App\Services;
+
+use App\Models\Cart;
+use App\Models\CartItem;
+use App\Models\Product;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+class CartService
+{
+    public function cartFor(User $user): Cart
+    {
+        return $user->cart()->firstOrCreate();
+    }
+
+    /**
+     * Item keranjang pengguna beserta produknya.
+     *
+     * @return Collection<int, CartItem>
+     */
+    public function items(User $user): Collection
+    {
+        return $this->cartFor($user)->items()->with('product.seller')->orderBy('id')->get();
+    }
+
+    /**
+     * Tambahkan produk ke keranjang. Jika sudah ada, jumlahnya bertambah.
+     *
+     * @throws InvalidArgumentException jika produk tidak tersedia, milik sendiri, atau melebihi stok
+     */
+    public function add(User $user, Product $product, int $quantity = 1): void
+    {
+        if ($quantity < 1) {
+            throw new InvalidArgumentException('Jumlah minimal 1.');
+        }
+
+        DB::transaction(function () use ($user, $product, $quantity) {
+            $product = Product::query()->active()->lockForUpdate()->find($product->id);
+
+            if (! $product) {
+                throw new InvalidArgumentException('Produk ini sudah tidak tersedia.');
+            }
+
+            if ($product->isOwnedBy($user)) {
+                throw new InvalidArgumentException('Kamu tidak bisa membeli produk tokomu sendiri.');
+            }
+
+            if ($product->stock < 1) {
+                throw new InvalidArgumentException('Stok produk ini habis.');
+            }
+
+            $cart = $this->cartFor($user);
+            $item = $cart->items()->where('product_id', $product->id)->first();
+            $inCart = $item === null ? 0 : $item->quantity;
+            $newQuantity = $inCart + $quantity;
+
+            $this->assertWithinStock($product, $newQuantity, $inCart);
+
+            if ($item) {
+                $item->update(['quantity' => $newQuantity]);
+            } else {
+                $cart->items()->create(['product_id' => $product->id, 'quantity' => $newQuantity]);
+            }
+        });
+    }
+
+    /**
+     * Ubah jumlah sebuah item di keranjang milik pengguna.
+     *
+     * @throws InvalidArgumentException jika jumlah tidak valid atau melebihi stok
+     */
+    public function setQuantity(User $user, int $itemId, int $quantity): void
+    {
+        if ($quantity < 1) {
+            throw new InvalidArgumentException('Jumlah minimal 1.');
+        }
+
+        $item = $this->cartFor($user)->items()->with('product')->findOrFail($itemId);
+        $product = $item->product;
+
+        if ($product->trashed() || ! $product->isAvailable()) {
+            throw new InvalidArgumentException('Produk ini sudah tidak tersedia. Hapus dari keranjang.');
+        }
+
+        $this->assertWithinStock($product, $quantity);
+
+        $item->update(['quantity' => $quantity]);
+    }
+
+    public function remove(User $user, int $itemId): void
+    {
+        $this->cartFor($user)->items()->whereKey($itemId)->delete();
+    }
+
+    private function assertWithinStock(Product $product, int $quantity, int $inCart = 0): void
+    {
+        if ($quantity <= $product->stock) {
+            return;
+        }
+
+        $message = "Stok {$product->name} hanya tersisa {$product->stock}.";
+
+        if ($inCart > 0) {
+            $message .= " Di keranjang Anda sudah ada {$inCart}.";
+        }
+
+        throw new InvalidArgumentException($message);
+    }
+}
+=== app\Models\CartItem.php
+<?php
+
+namespace App\Models;
+
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * @property int $id
+ * @property int $cart_id
+ * @property int $product_id
+ * @property int $quantity
+ * @property Product $product
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ */
+#[Fillable(['product_id', 'quantity'])]
+class CartItem extends Model
+{
+    protected function casts(): array
+    {
+        return [
+            'quantity' => 'integer',
+        ];
+    }
+
+    /**
+     * @return BelongsTo<Cart, $this>
+     */
+    public function cart(): BelongsTo
+    {
+        return $this->belongsTo(Cart::class);
+    }
+
+    /**
+     * @return BelongsTo<Product, $this>
+     */
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class)->withTrashed();
+    }
+
+    public function subtotal(): int
+    {
+        return $this->product->effectivePrice() * $this->quantity;
+    }
+
+    /**
+     * Masalah pada item ini (produk tidak tersedia atau stok berkurang), atau null jika aman.
+     */
+    public function problem(): ?string
+    {
+        $product = $this->product;
+
+        if ($product->trashed() || ! $product->isAvailable()) {
+            return 'Produk ini sudah tidak tersedia.';
+        }
+
+        if ($product->stock < 1) {
+            return 'Stok habis.';
+        }
+
+        if ($this->quantity > $product->stock) {
+            return "Stok tersisa {$product->stock}.";
+        }
+
+        return null;
+    }
+}
+=== app\Models\Cart.php
+<?php
+
+namespace App\Models;
+
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * @property int $id
+ * @property int $user_id
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ */
+class Cart extends Model
+{
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    /**
+     * @return HasMany<CartItem, $this>
+     */
+    public function items(): HasMany
+    {
+        return $this->hasMany(CartItem::class);
+    }
+}
+=== C:\Users\ASUS\proyek\online-shop\tests\Feature\CartTest.php
+<?php
+
+use App\Enums\UserRole;
+use App\Models\ChatMessage;
+use App\Models\User;
+use App\Services\ChatService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+test('a customer can send a message to the shop', function () {
+    $user = User::factory()->create();
+    $this->actingAs($user);
+
+    Livewire::test('pages::shop.chat')
+        ->set('body', '  Apakah Headphone Nirkabel ready?  ')
+        ->call('send')
+        ->assertHasNoErrors()
+        ->assertSet('body', '');
+
+    $message = ChatMessage::first();
+
+    expect($message->body)->toBe('Apakah Headphone Nirkabel ready?');
+    expect($message->is_from_customer)->toBeTrue();
+    expect($message->sender_id)->toBe($user->id);
+    expect($user->conversation->last_message_at)->not->toBeNull();
+});
+
+test('an empty or too long message is rejected', function () {
+    $this->actingAs(User::factory()->create());
+
+    Livewire::test('pages::shop.chat')
+        ->set('body', '   ')
+        ->call('send')
+        ->assertHasErrors('body');
+
+    Livewire::test('pages::shop.chat')
+        ->set('body', str_repeat('a', 1001))
+        ->call('send')
+        ->assertHasErrors('body');
+
+    expect(ChatMessage::count())->toBe(0);
+});
+
+test('message text is escaped so scripts cannot run', function () {
+    $user = User::factory()->create();
+    $this->actingAs($user);
+
+    $conversation = app(ChatService::class)->conversationFor($user);
+    app(ChatService::class)->send($conversation, $user, '<script>alert(1)</script>');
+
+    $this->get(route('chat'))
+        ->assertOk()
+        ->assertDontSee('<script>alert(1)</script>', false)
+        ->assertSee('&lt;script&gt;', false);
+});
+
+test('a customer only sees their own conversation', function () {
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+
+    $otherConversation = app(ChatService::class)->conversationFor($other);
+    app(ChatService::class)->send($otherConversation, $other, 'Pesan rahasia orang lain');
+
+    $this->actingAs($user);
+
+    $this->get(route('chat'))
+        ->assertOk()
+        ->assertDontSee('Pesan rahasia orang lain');
+});
+
+test('opening the chat marks shop replies as read', function () {
+    $user = User::factory()->create();
+    $admin = User::factory()->create(['role' => UserRole::Admin]);
+    $service = app(ChatService::class);
+
+    $conversation = $service->conversationFor($user);
+    $reply = $service->send($conversation, $admin, 'Halo, stok masih ada.');
+
+    expect($reply->is_from_customer)->toBeFalse();
+    expect($service->unreadForCustomer($user))->toBe(1);
+
+    $this->actingAs($user);
+    Livewire::test('pages::shop.chat');
+
+    expect($service->unreadForCustomer($user))->toBe(0);
+    expect($reply->fresh()->read_at)->not->toBeNull();
+});
+
+test('the customers own messages are not marked read by opening the chat', function () {
+    $user = User::factory()->create();
+    $service = app(ChatService::class);
+
+    $mine = $service->send($service->conversationFor($user), $user, 'Halo');
+
+    $this->actingAs($user);
+    Livewire::test('pages::shop.chat');
+
+    expect($mine->fresh()->read_at)->toBeNull();
+    expect($service->unreadForAdmin())->toBe(1);
+});
+
+test('sending too many messages in a minute is blocked', function () {
+    $this->actingAs(User::factory()->create());
+
+    $component = Livewire::test('pages::shop.chat');
+
+    foreach (range(1, 10) as $i) {
+        $component->set('body', "Pesan {$i}")->call('send')->assertHasNoErrors();
+    }
+
+    $component->set('body', 'Pesan ke-11')->call('send')->assertHasErrors('body');
+
+    expect(ChatMessage::count())->toBe(10);
+});
+
+test('the shop side counts unread across all conversations', function () {
+    $service = app(ChatService::class);
+
+    $a = User::factory()->create();
+    $b = User::factory()->create();
+
+    $service->send($service->conversationFor($a), $a, 'Dari A');
+    $service->send($service->conversationFor($b), $b, 'Dari B');
+
+    expect($service->unreadForAdmin())->toBe(2);
+
+    $service->markRead($a->conversation, asAdmin: true);
+
+    expect($service->unreadForAdmin())->toBe(1);
+});
+
+test('admins cannot open the customer chat', function () {
+    $this->actingAs(User::factory()->create(['role' => UserRole::Admin]));
+
+    $this->get(route('chat'))->assertForbidden();
+});
+=== C:\Users\ASUS\proyek\online-shop\tests\Feature\CartViewsTest.php
+<?php
+
+use App\Models\Product;
+use App\Models\User;
+use App\Services\CartService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+/**
+ * @param  array<string, mixed>  $productAttributes
+ * @return array{0: User, 1: Product}
+ */
+function customerWithCartItem(int $quantity = 1, array $productAttributes = []): array
+{
+    $user = User::factory()->create();
+    $product = Product::factory()->create(array_merge(['stock' => 10, 'price' => 25000], $productAttributes));
+
+    app(CartService::class)->add($user, $product, $quantity);
+
+    return [$user, $product];
+}
+
+test('the public cart opens in the shop layout', function () {
+    [$user, $product] = customerWithCartItem(1, ['name' => 'Tas Kanvas']);
+
+    $this->actingAs($user)
+        ->get(route('cart'))
+        ->assertOk()
+        ->assertSee('Keranjang belanja')
+        ->assertSee('Tas Kanvas')
+        ->assertDontSee('Menu Saya');
+});
+
+test('the dashboard cart opens in the dashboard layout', function () {
+    [$user, $product] = customerWithCartItem(1, ['name' => 'Tas Kanvas']);
+
+    $this->actingAs($user)
+        ->get(route('account.cart'))
+        ->assertOk()
+        ->assertSee('Menu Saya')
+        ->assertSee('Tas Kanvas');
+});
+
+test('guests are sent to login from both carts', function () {
+    $this->get(route('cart'))->assertRedirect(route('login'));
+    $this->get(route('account.cart'))->assertRedirect(route('login'));
+});
+
+test('both carts show an empty state', function () {
+    $this->actingAs(User::factory()->create());
+
+    $this->get(route('cart'))->assertOk()->assertSee('Keranjangmu masih kosong');
+    $this->get(route('account.cart'))->assertOk()->assertSee('Keranjang Anda masih kosong');
+});
+
+test('quantities can be changed and items removed in both carts', function (string $component) {
+    [$user, $product] = customerWithCartItem(1);
+    $this->actingAs($user);
+
+    $item = $user->cart->items()->first();
+
+    Livewire::test($component)->call('increment', $item->id);
+    expect($item->fresh()->quantity)->toBe(2);
+
+    Livewire::test($component)->call('decrement', $item->id);
+    expect($item->fresh()->quantity)->toBe(1);
+
+    Livewire::test($component)->call('remove', $item->id);
+    expect($user->cart->items()->count())->toBe(0);
+})->with([
+    'public cart' => 'pages::shop.cart',
+    'dashboard cart' => 'pages::shop.account-cart',
+]);
+
+test('the quantity cannot go above the stock in either cart', function (string $component) {
+    [$user, $product] = customerWithCartItem(2, ['stock' => 2]);
+    $this->actingAs($user);
+
+    $item = $user->cart->items()->first();
+
+    Livewire::test($component)->call('increment', $item->id);
+
+    expect($item->fresh()->quantity)->toBe(2);
+})->with([
+    'public cart' => 'pages::shop.cart',
+    'dashboard cart' => 'pages::shop.account-cart',
+]);
+
+test('both carts show the same total', function () {
+    [$user, $product] = customerWithCartItem(2, ['price' => 25000]);
+    $this->actingAs($user);
+
+    foreach (['pages::shop.cart', 'pages::shop.account-cart'] as $component) {
+        expect(Livewire::test($component)->instance()->total)->toBe(50000);
+    }
+});
+
+test('a change made in one cart shows up in the other', function () {
+    [$user, $product] = customerWithCartItem(1);
+    $this->actingAs($user);
+
+    $item = $user->cart->items()->first();
+
+    Livewire::test('pages::shop.cart')->call('increment', $item->id);
+
+    expect(Livewire::test('pages::shop.account-cart')->instance()->itemCount)->toBe(2);
+});
+=== C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutDesignTest.php
+<?php
+
+use App\Enums\OrderStatus;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\User;
+use App\Services\CartService;
+use App\Support\Rupiah;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+function checkoutShopper(): User
+{
+    $user = User::factory()->create(['name' => 'Siti Aminah']);
+    $product = Product::factory()->create(['name' => 'Tas Kanvas', 'price' => 25000, 'stock' => 10]);
+
+    app(CartService::class)->add($user, $product, 2);
+
+    return $user;
+}
+
+function checkoutOrderFor(User $user): Order
+{
+    return Order::forceCreate([
+        'user_id' => $user->id,
+        'order_number' => 'INV-'.Str::upper(Str::random(10)),
+        'status' => OrderStatus::Pending->value,
+        'total_amount' => 75000,
+        'recipient_name' => 'Siti Aminah',
+        'phone' => '081234567890',
+        'shipping_address' => 'Jl. Melati No. 5',
+        'city' => 'Bandung',
+        'province' => 'Jawa Barat',
+        'postal_code' => '40111',
+    ]);
+}
+
+test('the checkout page uses the checkout layout with the steps', function () {
+    $user = checkoutShopper();
+
+    $this->actingAs($user)
+        ->get(route('checkout'))
+        ->assertOk()
+        ->assertSee('Checkout')
+        ->assertSee('Pengiriman & pembayaran')
+        ->assertSee('Pesanan kamu')
+        ->assertSee('Tas Kanvas')
+        ->assertSee(Rupiah::format(50000))
+        ->assertDontSee('Menu Saya');
+});
+
+test('the checkout page sends an empty cart back to the cart', function () {
+    $this->actingAs(User::factory()->create());
+
+    Livewire::test('pages::shop.checkout')->assertRedirect(route('cart'));
+});
+
+test('placing an order leads to the success page', function () {
+    $user = checkoutShopper();
+    $this->actingAs($user);
+
+    $component = Livewire::test('pages::shop.checkout')
+        ->set('recipient_name', 'Siti Aminah')
+        ->set('phone', '081234567890')
+        ->set('address', 'Jl. Melati No. 5')
+        ->set('city', 'Bandung')
+        ->set('province', 'Jawa Barat')
+        ->set('postal_code', '40111')
+        ->call('placeOrder')
+        ->assertHasNoErrors();
+
+    $order = Order::query()->latest('id')->first();
+
+    expect($order)->not->toBeNull()
+        ->and($order->total_amount)->toBe(50000);
+
+    $component->assertRedirect(route('checkout.success', $order));
+});
+
+test('the success page shows the order details', function () {
+    $user = User::factory()->create(['name' => 'Siti Aminah']);
+    $order = checkoutOrderFor($user);
+
+    $this->actingAs($user)
+        ->get(route('checkout.success', $order))
+        ->assertOk()
+        ->assertSee('Pesanan berhasil dibuat')
+        ->assertSee($order->order_number)
+        ->assertSee(Rupiah::format(75000))
+        ->assertSee('Jl. Melati No. 5')
+        ->assertSee('Lacak pesanan')
+        ->assertSee('Lanjut belanja');
+});
+
+test('the success page is hidden from other customers', function () {
+    $order = checkoutOrderFor(User::factory()->create());
+
+    $this->actingAs(User::factory()->create())
+        ->get(route('checkout.success', $order))
+        ->assertNotFound();
+});
+
+test('guests are sent to login from the checkout pages', function () {
+    $order = checkoutOrderFor(User::factory()->create());
+
+    $this->get(route('checkout'))->assertRedirect(route('login'));
+    $this->get(route('checkout.success', $order))->assertRedirect(route('login'));
+});
+=== C:\Users\ASUS\proyek\online-shop\tests\Feature\CheckoutTest.php
+<?php
+
+use App\Actions\Orders\PlaceOrder;
+use App\Enums\OrderStatus;
+use App\Models\CartItem;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\User;
+use App\Services\CartService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CreatesOrders;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class, CreatesOrders::class);
+
+beforeEach(function () {
+    $this->user = User::factory()->create();
+    $this->cart = app(CartService::class);
+});
+
+test('placing an order reduces stock and clears the cart', function () {
+    $a = Product::factory()->create(['stock' => 10, 'price' => 100000]);
+    $b = Product::factory()->create(['stock' => 5, 'price' => 50000]);
+
+    $this->cart->add($this->user, $a, 3);
+    $this->cart->add($this->user, $b, 2);
+
+    $order = app(PlaceOrder::class)->handle($this->user, $this->shippingData());
+
+    expect($order->user_id)->toBe($this->user->id)
+        ->and($order->status)->toBe(OrderStatus::Pending)
+        ->and($order->total_amount)->toBe(400000)
+        ->and($order->items)->toHaveCount(2)
+        ->and($a->fresh()->stock)->toBe(7)
+        ->and($b->fresh()->stock)->toBe(3)
+        ->and(CartItem::count())->toBe(0);
+});
+
+test('order items keep the price and name from the time of purchase', function () {
+    $product = Product::factory()->create(['stock' => 10, 'price' => 100000, 'name' => 'Nama Lama']);
+
+    $order = $this->placeOrderFor($this->user, $product, 2);
+
+    $product->update(['price' => 999000, 'name' => 'Nama Baru']);
+
+    $item = $order->items()->first();
+
+    expect($item->price)->toBe(100000)
+        ->and($item->product_name)->toBe('Nama Lama')
+        ->and($item->subtotal())->toBe(200000);
+});
+
+test('shipping details are copied to the order', function () {
+    $order = $this->placeOrderFor($this->user, Product::factory()->create());
+
+    expect($order->recipient_name)->toBe('Penerima Uji')
+        ->and($order->city)->toBe('Semarang')
+        ->and($order->postal_code)->toBe('50132');
+});
+
+test('nothing changes when one product lacks stock', function () {
+    $a = Product::factory()->create(['stock' => 10, 'price' => 100000]);
+    $b = Product::factory()->create(['stock' => 5, 'price' => 50000]);
+
+    $this->cart->add($this->user, $a, 2);
+    $this->cart->add($this->user, $b, 3);
+
+    // Stok berkurang setelah barang masuk keranjang.
+    $b->update(['stock' => 1]);
+
+    expect(fn () => app(PlaceOrder::class)->handle($this->user, $this->shippingData()))
+        ->toThrow(InvalidArgumentException::class, 'tersisa 1');
+
+    expect(Order::count())->toBe(0)
+        ->and($a->fresh()->stock)->toBe(10)
+        ->and($b->fresh()->stock)->toBe(1)
+        ->and($this->cart->items($this->user))->toHaveCount(2);
+});
+
+test('the last unit can only be bought once', function () {
+    $product = Product::factory()->create(['stock' => 1]);
+    $other = User::factory()->create();
+
+    $this->cart->add($this->user, $product);
+    $this->cart->add($other, $product);
+
+    app(PlaceOrder::class)->handle($this->user, $this->shippingData());
+
+    expect(fn () => app(PlaceOrder::class)->handle($other, $this->shippingData()))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect($product->fresh()->stock)->toBe(0)
+        ->and(Order::count())->toBe(1);
+});
+
+test('an empty cart cannot be checked out', function () {
+    expect(fn () => app(PlaceOrder::class)->handle($this->user, $this->shippingData()))
+        ->toThrow(InvalidArgumentException::class, 'kosong');
+
+    expect(Order::count())->toBe(0);
+});
+
+test('a product deactivated after being added blocks checkout', function () {
+    $product = Product::factory()->create(['stock' => 10]);
+    $this->cart->add($this->user, $product, 2);
+
+    $product->update(['is_active' => false]);
+
+    expect(fn () => app(PlaceOrder::class)->handle($this->user, $this->shippingData()))
+        ->toThrow(InvalidArgumentException::class, 'tidak tersedia');
+
+    expect($product->fresh()->stock)->toBe(10)
+        ->and(Order::count())->toBe(0);
+});
+
+test('each order gets its own order number', function () {
+    $product = Product::factory()->create(['stock' => 10]);
+
+    $first = $this->placeOrderFor($this->user, $product);
+    $second = $this->placeOrderFor($this->user, $product);
+
+    expect($first->order_number)->toStartWith('INV-')
+        ->and($second->order_number)->not->toBe($first->order_number);
+});
+
+test('the checkout page redirects to the cart when it is empty', function () {
+    $this->actingAs($this->user)
+        ->get(route('checkout'))
+        ->assertRedirect(route('cart'));
+});
+
+test('the checkout page lists the cart items', function () {
+    $product = Product::factory()->create(['name' => 'Tas Uji Coba']);
+    $this->cart->add($this->user, $product);
+
+    $this->actingAs($this->user)
+        ->get(route('checkout'))
+        ->assertOk()
+        ->assertSee('Tas Uji Coba');
+});
+=== C:\Users\ASUS\proyek\online-shop\tests\Feature\ReferralCheckoutTest.php
+<?php
+
+use App\Actions\Orders\PlaceOrder;
+use App\Enums\UserRole;
+use App\Exceptions\ReferralException;
+use App\Models\AffiliateProfile;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\SellerProfile;
+use App\Models\User;
+use App\Services\CartService;
+use App\Support\Rupiah;
+use App\Support\StoreSettings;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+function referralAffiliate(string $code = 'HEMAT10', string $state = 'approved'): User
+{
+    $user = User::factory()->create();
+
+    AffiliateProfile::factory()->for($user)->state(['status' => $state, 'code' => $code])->create();
+
+    return $user->fresh();
+}
+
+function referralSeller(): User
+{
+    $user = User::factory()->create();
+    SellerProfile::factory()->for($user)->state(['status' => 'approved'])->create();
+
+    return $user->fresh();
+}
+
+/**
+ * Isi keranjang pembeli dengan satu produk (milik penjual kalau $seller diisi, selain itu milik toko admin).
+ */
+function referralCart(User $buyer, ?User $seller = null, int $price = 100000): Product
+{
+    $attributes = [
+        'approval_status' => 'approved',
+        'price' => $price,
+        'stock' => 10,
+        'is_active' => true,
+    ];
+
+    if ($seller !== null) {
+        $attributes['seller_profile_id'] = $seller->sellerProfile->id;
+    }
+
+    $product = Product::factory()->create($attributes);
+
+    app(CartService::class)->add($buyer, $product, 1);
+
+    return $product;
+}
+
+function referralShipping(): array
+{
+    return [
+        'recipient_name' => 'Siti Aminah',
+        'phone' => '081234567890',
+        'shipping_address' => 'Jl. Melati No. 5',
+        'city' => 'Bandung',
+        'province' => 'Jawa Barat',
+        'postal_code' => '40111',
+        'notes' => null,
+    ];
+}
+
+// --- Perhitungan ---
+
+test('the referral discount is a percentage of each order after the voucher', function () {
+    expect(PlaceOrder::referralDiscounts([0 => 100000], [0 => 20000], 10.0))->toBe([0 => 8000])
+        ->and(PlaceOrder::referralDiscounts([0 => 100000, 5 => 50000], [0 => 0, 5 => 0], 10.0))->toBe([0 => 10000, 5 => 5000])
+        ->and(PlaceOrder::referralDiscounts([0 => 99999], [], 2.5))->toBe([0 => 2499])
+        ->and(PlaceOrder::referralDiscounts([0 => 100000], [], 0.0))->toBe([0 => 0]);
+});
+
+test('an order always keeps at least one rupiah to pay', function () {
+    expect(PlaceOrder::referralDiscounts([0 => 1], [0 => 0], 100.0))->toBe([0 => 0])
+        ->and(PlaceOrder::referralDiscounts([0 => 1000], [0 => 999], 100.0))->toBe([0 => 0]);
+});
+
+// --- Memesan dengan kode ---
+
+test('an order with a referral code gets the discount and remembers the affiliate', function () {
+    StoreSettings::put(['referral_discount_rate' => '10']);
+
+    $affiliate = referralAffiliate();
+    $buyer = User::factory()->create();
+    referralCart($buyer);
+
+    $order = app(PlaceOrder::class)->handle($buyer, referralShipping(), null, 'HEMAT10');
+
+    expect($order->total_amount)->toBe(90000)
+        ->and($order->referral_discount)->toBe(10000)
+        ->and($order->referral_code)->toBe('HEMAT10')
+        ->and($order->affiliate_profile_id)->toBe($affiliate->affiliateProfile->id)
+        ->and($order->subtotal())->toBe(100000);
+});
+
+test('the code is not case sensitive', function () {
+    StoreSettings::put(['referral_discount_rate' => '10']);
+
+    referralAffiliate();
+    $buyer = User::factory()->create();
+    referralCart($buyer);
+
+    $order = app(PlaceOrder::class)->handle($buyer, referralShipping(), null, ' hemat10 ');
+
+    expect($order->referral_code)->toBe('HEMAT10')
+        ->and($order->total_amount)->toBe(90000);
+});
+
+test('without a code nothing changes', function () {
+    StoreSettings::put(['referral_discount_rate' => '10']);
+
+    $buyer = User::factory()->create();
+    referralCart($buyer);
+
+    $order = app(PlaceOrder::class)->handle($buyer, referralShipping());
+
+    expect($order->total_amount)->toBe(100000)
+        ->and($order->referral_discount)->toBe(0)
+        ->and($order->referral_code)->toBeNull()
+        ->and($order->affiliate_profile_id)->toBeNull();
+});
+
+test('with a zero rate the code is still recorded for the affiliate', function () {
+    $affiliate = referralAffiliate();
+    $buyer = User::factory()->create();
+    referralCart($buyer);
+
+    $order = app(PlaceOrder::class)->handle($buyer, referralShipping(), null, 'HEMAT10');
+
+    expect($order->total_amount)->toBe(100000)
+        ->and($order->referral_discount)->toBe(0)
+        ->and($order->affiliate_profile_id)->toBe($affiliate->affiliateProfile->id);
+});
+
+test('every order of a split checkout carries the code and its own discount', function () {
+    StoreSettings::put(['referral_discount_rate' => '10']);
+
+    $affiliate = referralAffiliate();
+    $buyer = User::factory()->create();
+
+    referralCart($buyer, referralSeller(), 100000);
+    referralCart($buyer, null, 50000);
+
+    app(PlaceOrder::class)->handle($buyer, referralShipping(), null, 'HEMAT10');
+
+    $orders = Order::query()->where('user_id', $buyer->id)->orderBy('id')->get();
+
+    expect($orders)->toHaveCount(2)
+        ->and($orders->pluck('referral_discount')->sort()->values()->all())->toBe([5000, 10000])
+        ->and($orders->sum('total_amount'))->toBe(135000)
+        ->and($orders->pluck('referral_code')->unique()->all())->toBe(['HEMAT10'])
+        ->and($orders->pluck('affiliate_profile_id')->unique()->all())->toBe([$affiliate->affiliateProfile->id]);
+});
+
+// --- Kode yang ditolak ---
+
+test('your own code cannot be used and nothing is ordered', function () {
+    StoreSettings::put(['referral_discount_rate' => '10']);
+
+    $affiliate = referralAffiliate();
+    referralCart($affiliate);
+
+    expect(fn () => app(PlaceOrder::class)->handle($affiliate, referralShipping(), null, 'HEMAT10'))
+        ->toThrow(ReferralException::class);
+
+    expect(Order::count())->toBe(0)
+        ->and($affiliate->cart->items()->count())->toBe(1);
+});
+
+test('unknown, suspended and pending codes are refused', function (string $state) {
+    referralAffiliate('KODE1234', $state);
+    $buyer = User::factory()->create();
+    referralCart($buyer);
+
+    expect(fn () => app(PlaceOrder::class)->handle($buyer, referralShipping(), null, 'KODE1234'))
+        ->toThrow(ReferralException::class)
+        ->and(fn () => app(PlaceOrder::class)->handle($buyer, referralShipping(), null, 'TIDAKADA'))
+        ->toThrow(ReferralException::class);
+
+    expect(Order::count())->toBe(0);
+})->with(['suspended', 'pending', 'rejected']);
+
+// --- Halaman checkout ---
+
+test('the checkout applies and removes a referral code', function () {
+    StoreSettings::put(['referral_discount_rate' => '10']);
+
+    referralAffiliate();
+    $buyer = User::factory()->create();
+    referralCart($buyer);
+
+    $this->actingAs($buyer);
+
+    $component = Livewire::test('pages::shop.checkout')
+        ->set('referralInput', 'hemat10')
+        ->call('applyReferral')
+        ->assertHasNoErrors()
+        ->assertSet('referralCode', 'HEMAT10')
+        ->assertSee('Diskon referral');
+
+    expect($component->instance()->referralDiscount)->toBe(10000)
+        ->and($component->instance()->total)->toBe(90000);
+
+    $component->call('removeReferral');
+
+    expect($component->instance()->referralDiscount)->toBe(0)
+        ->and($component->instance()->total)->toBe(100000);
+});
+
+test('the checkout refuses a bad or own code with a message', function () {
+    $affiliate = referralAffiliate();
+    referralCart($affiliate);
+
+    $this->actingAs($affiliate);
+
+    Livewire::test('pages::shop.checkout')
+        ->set('referralInput', 'HEMAT10')
+        ->call('applyReferral')
+        ->assertHasErrors('referralInput')
+        ->assertSet('referralCode', '');
+
+    Livewire::test('pages::shop.checkout')
+        ->set('referralInput', 'TIDAKADA')
+        ->call('applyReferral')
+        ->assertHasErrors('referralInput');
+
+    Livewire::test('pages::shop.checkout')
+        ->set('referralInput', '')
+        ->call('applyReferral')
+        ->assertHasErrors('referralInput');
+});
+
+test('the total shown at checkout is what the orders add up to', function () {
+    StoreSettings::put(['referral_discount_rate' => '7.5']);
+
+    referralAffiliate();
+    $buyer = User::factory()->create();
+
+    referralCart($buyer, referralSeller(), 123457);
+    referralCart($buyer, null, 98765);
+
+    $this->actingAs($buyer);
+
+    $component = Livewire::test('pages::shop.checkout')
+        ->set('referralInput', 'HEMAT10')
+        ->call('applyReferral')
+        ->set('recipient_name', 'Siti Aminah')
+        ->set('phone', '081234567890')
+        ->set('address', 'Jl. Melati No. 5')
+        ->set('city', 'Bandung')
+        ->set('province', 'Jawa Barat')
+        ->set('postal_code', '40111');
+
+    $shown = $component->instance()->total;
+
+    $component->call('placeOrder')->assertHasNoErrors();
+
+    expect(Order::query()->where('user_id', $buyer->id)->sum('total_amount'))->toBe($shown);
+});
+
+test('a code that stops working at the last moment keeps the buyer at checkout', function () {
+    StoreSettings::put(['referral_discount_rate' => '10']);
+
+    $affiliate = referralAffiliate();
+    $buyer = User::factory()->create();
+    referralCart($buyer);
+
+    $this->actingAs($buyer);
+
+    $component = Livewire::test('pages::shop.checkout')
+        ->set('referralInput', 'HEMAT10')
+        ->call('applyReferral')
+        ->set('recipient_name', 'Siti Aminah')
+        ->set('phone', '081234567890')
+        ->set('address', 'Jl. Melati No. 5')
+        ->set('city', 'Bandung')
+        ->set('province', 'Jawa Barat')
+        ->set('postal_code', '40111');
+
+    $affiliate->affiliateProfile->forceFill(['status' => 'suspended'])->save();
+
+    $component->call('placeOrder')
+        ->assertSet('referralCode', '')
+        ->assertNoRedirect();
+
+    expect(Order::count())->toBe(0);
+});
+
+// --- Tampilan pesanan ---
+
+test('the referral discount shows on the order pages', function () {
+    StoreSettings::put(['referral_discount_rate' => '10']);
+
+    referralAffiliate();
+    $seller = referralSeller();
+    $buyer = User::factory()->create();
+    referralCart($buyer, $seller);
+
+    $order = app(PlaceOrder::class)->handle($buyer, referralShipping(), null, 'HEMAT10');
+
+    $this->actingAs($buyer);
+    Livewire::test('pages::shop.orders.show', ['order' => $order])
+        ->assertSee('Kode referral HEMAT10')
+        ->assertSee(Rupiah::format(10000));
+
+    $this->actingAs($seller);
+    Livewire::test('pages::seller.orders.show', ['order' => $order])
+        ->assertSee('Kode referral HEMAT10');
+
+    $this->actingAs(User::factory()->create(['role' => UserRole::Admin]));
+    Livewire::test('pages::admin.orders.show', ['order' => $order])
+        ->assertSee('Kode referral HEMAT10');
+});
+
+// --- Pengaturan ---
+
+test('the admin sets the affiliate percentages', function () {
+    $this->actingAs(User::factory()->create(['role' => UserRole::Admin]));
+
+    Livewire::test('pages::admin.store-settings')
+        ->assertSet('referralDiscountRate', '0')
+        ->assertSet('affiliatePointRate', '0')
+        ->set('referralDiscountRate', '7,5')
+        ->set('affiliatePointRate', '3')
+        ->call('save')
+        ->assertHasNoErrors();
+
+    expect(StoreSettings::referralDiscountRate())->toBe(7.5)
+        ->and(StoreSettings::affiliatePointRate())->toBe(3.0);
+
+    Livewire::test('pages::admin.store-settings')
+        ->assertSet('referralDiscountRate', '7.5')
+        ->assertSet('affiliatePointRate', '3');
+});
+
+test('invalid affiliate percentages are rejected', function (string $field, string $value) {
+    $this->actingAs(User::factory()->create(['role' => UserRole::Admin]));
+
+    Livewire::test('pages::admin.store-settings')
+        ->set($field, $value)
+        ->call('save')
+        ->assertHasErrors($field);
+})->with([
+    'discount letters' => ['referralDiscountRate', 'abc'],
+    'discount negative' => ['referralDiscountRate', '-1'],
+    'discount too high' => ['referralDiscountRate', '21'],
+    'discount decimals' => ['referralDiscountRate', '2.555'],
+    'points letters' => ['affiliatePointRate', 'abc'],
+    'points too high' => ['affiliatePointRate', '51'],
+]);

@@ -244,6 +244,54 @@ new #[Layout('layouts.shop')] #[Title('Detail Produk')] class extends Component 
         );
     }
 
+        public function buyNow(): void
+    {
+        $user = Auth::user();
+
+        if (! $user) {
+            session(['url.intended' => route('shop.product', $this->product->slug)]);
+            $this->redirectRoute('login');
+
+            return;
+        }
+
+        if ($user->isAdmin()) {
+            Flux::toast(variant: 'warning', text: 'Akun Admin tidak dapat berbelanja. Gunakan akun User.');
+
+            return;
+        }
+
+        $product = Product::query()->active()->find($this->productId);
+
+        if (! $product) {
+            Flux::toast(variant: 'danger', text: 'Produk ini sudah tidak tersedia.');
+
+            return;
+        }
+
+        if ($product->isOwnedBy($user)) {
+            Flux::toast(variant: 'danger', text: 'Kamu tidak bisa membeli produk tokomu sendiri.');
+
+            return;
+        }
+
+        if ($product->stock < 1) {
+            Flux::toast(variant: 'danger', text: 'Stok produk ini habis.');
+
+            return;
+        }
+
+        if ($this->quantity < 1 || $this->quantity > $product->stock) {
+            Flux::toast(variant: 'danger', text: "Stok {$product->name} hanya tersisa {$product->stock}.");
+
+            return;
+        }
+
+        // Disimpan di server (bukan di keranjang), jadi isi keranjang tidak berubah.
+        session(['buy_now' => ['product_id' => $product->id, 'quantity' => $this->quantity]]);
+
+        $this->redirectRoute('checkout', ['langsung' => 1], navigate: true);
+    }
     public function addToCart(): void
     {
         $user = Auth::user();
@@ -423,10 +471,21 @@ new #[Layout('layouts.shop')] #[Title('Detail Produk')] class extends Component 
                         wire:click="addToCart"
                         wire:loading.attr="disabled"
                         wire:target="addToCart"
-                        class="inline-flex items-center gap-2 rounded-full bg-blue-800 px-6 py-3 text-sm font-semibold text-white transition hover:bg-blue-900 disabled:opacity-60"
+                        class="inline-flex items-center gap-2 rounded-full border border-blue-800 bg-white px-6 py-3 text-sm font-semibold text-blue-800 transition hover:bg-blue-50 disabled:opacity-60 dark:bg-transparent dark:text-blue-400 dark:hover:bg-zinc-800"
                     >
                         <flux:icon name="shopping-cart" class="size-4" />
                         Tambah ke Keranjang
+                    </button>
+
+                    <button
+                        type="button"
+                        wire:click="buyNow"
+                        wire:loading.attr="disabled"
+                        wire:target="buyNow"
+                        class="inline-flex items-center gap-2 rounded-full bg-blue-800 px-6 py-3 text-sm font-semibold text-white transition hover:bg-blue-900 disabled:opacity-60"
+                    >
+                        <flux:icon name="bolt" class="size-4" />
+                        Beli Sekarang
                     </button>
                 </div>
             @endif
